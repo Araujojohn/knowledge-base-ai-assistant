@@ -14,7 +14,7 @@ import hmac, hashlib
 import uvicorn
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from pydantic import BaseModel
-import avisa
+import whatsapp
 import sentinel_erros
 import asyncio
 import os
@@ -96,7 +96,7 @@ async def health(request: Request):
 async def chat(request: Request, message: ChatRequest):
     async for airesponse in send_message_to_ai(message.message, message.reply_to):
         if airesponse["type"] != "metadata":
-            await avisa.send_to_whatsapp(
+            await whatsapp.send_to_whatsapp(
                 message=airesponse["content"], number=message.reply_to
             )
     return {"message": f"AI successfully responded to {message.reply_to}"}

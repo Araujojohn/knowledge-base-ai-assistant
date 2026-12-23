@@ -227,7 +227,7 @@ answer.
 ├── state.py         # the graph's state schema
 ├── openai_realtime.py  # mints ephemeral Realtime API sessions for the widget
 ├── mnemosyne/       # the voice widget (browser side)
-├── tests/           # unit/ (free) · evals/comportamento/ (pass or fail, gates deploy) · evals/desempenho/ (golden set)
+├── tests/           # unit/ (free) · evals/component_behavior/ (pass or fail, gates deploy) · evals/system_benchmark/ (golden set)
 ├── scripts/evals.py # the only way evals run: recorded answers, proof per case, daily budget, deploy gate
 └── evals/           # the golden-set data and how to write it (see evals/README.md)
 ```

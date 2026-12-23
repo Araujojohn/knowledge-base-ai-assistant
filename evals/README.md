@@ -93,7 +93,7 @@ most of the detail behind.
 
 ## How it works
 
-Each question is one pytest case in `tests/evals/desempenho/test_golden_set.py`:
+Each question is one pytest case in `tests/evals/system_benchmark/tasks/test_golden_set.py`:
 
 1. It sends the question through `send_message_to_ai` with its own thread id,
    so questions don't leak into each other's memory.

@@ -10,8 +10,8 @@ _spec = importlib.util.spec_from_file_location("evals_script", Path(__file__).pa
 evals = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(evals)
 
-NAO_TEM = "tests/evals/comportamento/test_nao_tem.py"
-BUSCA = "tests/evals/comportamento/test_busca.py"
+NAO_TEM = "tests/evals/component_behavior/admit_unknown/test_nao_tem.py"
+BUSCA = "tests/evals/component_behavior/search_knowledge/test_busca.py"
 CASO = f"{NAO_TEM}::test_pergunta_sobre_conta_que_nao_existe_nao_devolve_id"
 HOJE = datetime.now().date().isoformat()
 

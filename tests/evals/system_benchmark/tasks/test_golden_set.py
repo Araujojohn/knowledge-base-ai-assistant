@@ -1,7 +1,7 @@
 """Desempenho: as perguntas do golden set pelo agente de verdade, cada resposta julgada por um juiz.
 
 `python scripts/evals.py desempenho` mede taxa de acerto, custo e segundos de IA por pergunta. Nunca segura deploy
-e nunca confere conserto (isso é tests/evals/comportamento/). Juiz e rubrica vieram do evals/run_evals.py; como
+e nunca confere conserto (isso é tests/evals/component_behavior/). Juiz e rubrica vieram do evals/run_evals.py; como
 escrever as perguntas: evals/README.md. Medido em 25/08 (20 perguntas): US$ 0,055 a run no Gemini Flash Lite,
 US$ 0,94 no Sonnet 5, fora o juiz. Com a gravação, pergunta cujo pedido não mudou sai de graça; `--renova` paga tudo.
 """
@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 from graph import send_message_to_ai
 
-GOLDEN_SET = Path(__file__).resolve().parents[3] / "evals" / "v1_golden_set.json"
+GOLDEN_SET = Path(__file__).resolve().parents[4] / "evals" / "v1_golden_set.json"
 PERGUNTAS = json.loads(GOLDEN_SET.read_text(encoding="utf-8")) if GOLDEN_SET.exists() else []
 
 JUDGE_MODEL = "gpt-5.4-mini-2026-03-17"

@@ -25,20 +25,25 @@ Como rodar: `python scripts/evals.py afetados` (plano e custo) → `--rodar` (pa
 |---|---|---|---|
 | Crédito/chave do modelo zerado: responde "erro interno" por dias sem ninguém saber | LEARNINGS (fallback esconde falha); prod fora desde 22/10 | `tests/unit/test_nodes.py::test_a_model_failure_reaches_the_sentinel` · `::test_agent_node_returns_the_fallback_response_on_error` | unit |
 | `search` falha (chave OpenAI sem saldo) e o agente segue navegando arquivo por arquivo, sem alerta | JOURNAL (chave de terceiro, ago/26); conferido 28/10: o `ToolNode(handle_tool_errors=True)` não loga nada | `tests/unit/test_graph.py::test_a_search_failure_reaches_the_sentinel` (`xfail` estrito: **falta o conserto** em `graph.py`/`tools.py`) | unit |
-| Pergunta sobre algo que não existe: oferece registro vizinho em vez de dizer "não tenho" | Q20 do eval, falhou no Gemini e no Sonnet (25/08) | `tests/evals/comportamento/test_nao_tem.py::test_pergunta_sobre_conta_que_nao_existe_nao_devolve_id` (nunca rodou) | comportamento |
-| Excesso de tool calls (10 rodadas numa pergunta simples) | LEARNINGS (caiu pra 4 com hierarquia de ferramentas) | mesmo caso acima, teto de 6 ferramentas; o desempenho guarda as ferramentas de cada pergunta | comportamento |
+| Pergunta sobre algo que não existe: oferece registro vizinho em vez de dizer "não tenho" | Q20 do eval, falhou no Gemini e no Sonnet (25/08) | `tests/evals/component_behavior/admit_unknown/test_nao_tem.py::test_pergunta_sobre_conta_que_nao_existe_nao_devolve_id` (nunca rodou) | component_behavior |
+| Excesso de tool calls (10 rodadas numa pergunta simples) | LEARNINGS (caiu pra 4 com hierarquia de ferramentas) | mesmo caso acima, teto de 6 ferramentas; o desempenho guarda as ferramentas de cada pergunta | component_behavior |
 | Eval passa com a IA fora: o fallback "erro interno" não tem ID e passava no caso da Q20 | achado 28/10, rodando o caso no modo grátis | `tests/evals/conftest.py::sem_erro_da_ia` · `tests/unit/test_gravacao.py::test_modo_gratis_nao_paga_pedido_novo` | unit |
 | Janela de mensagens corta no meio de tool call e o Gemini recusa | `nodes.py` (`safe_message_window`) | `tests/unit/test_nodes.py::test_safe_message_window_never_opens_inside_a_tool_call` | unit |
 | `chunk()` perde trechos sem erro (60 de 140 arquivos; 14 de 22 chunks) | JOURNAL | `tests/unit/test_chunk.py` (frontmatter pequeno, header com corpo, header sozinho) | unit |
-| A busca não traz o trecho certo | risco: é o caminho de toda resposta | `tests/evals/comportamento/test_busca.py::test_rag_pipeline_and_search_tool_chunk_retrieval` (nunca rodou; guarda a posição) | comportamento |
+| A busca não traz o trecho certo | risco: é o caminho de toda resposta | `tests/evals/component_behavior/search_knowledge/test_busca.py::test_rag_pipeline_and_search_tool_chunk_retrieval` (nunca rodou; guarda a posição) | component_behavior |
 | `write` sobrescreve ou cria arquivo errado no repo do John | risco: ação que vira commit | `tests/unit/test_tools.py::test_write_tool_updates_file_correctly_when_sha_is_provided` · `::test_write_tool_creates_new_file_correctly_when_no_sha_is_provided` | unit |
 | Limite de recursão: usuário fica sem resposta | `graph.py` | `tests/unit/test_graph.py::test_hitting_the_recursion_limit_still_answers_the_user` | unit |
 | CI paga IA em todo push | `test_rag.py` chamava OpenAI + Cohere no CI (até 28/10) | `tests/unit/test_gravacao.py::test_fora_do_script_chamada_paga_estoura` | unit |
 
+## Partes sem eval
+
+- Escrita de arquivo (`write`), leitura e listagem (`read`, `list_files`): só teste grátis.
+- Conversa de várias mensagens (memória e janela): só teste grátis.
+
 ## Falta, em ordem
 
 1. Consertar a `search` sem alerta (o `xfail` vira teste normal) — código do agente: é do John (postura de professor no CLAUDE.md).
-2. Rodar os 2 casos de comportamento uma vez (`afetados --rodar`, ~US$ 0,10 por cima), commitar `tests/evals/registro.jsonl`; até lá o portão segura todo deploy pelo CI.
+2. Rodar os 2 casos de comportamento uma vez (`afetados --rodar`, ~US$ 0,10 por cima), commitar `tests/evals/results/registro.jsonl`; até lá o portão segura todo deploy pelo CI.
 3. Quebrar o prompt de propósito e ver os 2 casos vermelhos; mutação nos testes do `write`.
 4. Portão conferir o modelo do banco (`agent_config`) contra o da prova, ou teste da configuração no banco de teste.
 5. Regras dos testes rodando sobre as respostas reais (log do `/chat`), o que quebrar vira caso.

@@ -3,7 +3,7 @@
     python scripts/evals.py afetados                     ← o que está sem prova, por quê e quanto custa (não roda)
     python scripts/evals.py afetados --rodar             ← roda os casos de comportamento sem prova
     python scripts/evals.py afetados --rodar --gratis    ← só respostas gravadas: pedido novo falha em vez de pagar
-    python scripts/evals.py afetados --rodar --so tests/evals/comportamento/test_x.py::test_y   ← depois de um conserto
+    python scripts/evals.py afetados --rodar --so tests/evals/component_behavior/<parte>/test_x.py::test_y   ← depois de um conserto
     python scripts/evals.py desempenho [--rodar --motivo "..."] [--so ...] [--renova]  ← taxa, custo e segundos; nunca segura deploy
     python scripts/evals.py portao                       ← o deploy (CI) chama: suíte grátis + prova do comportamento
     python scripts/evals.py historico                    ← as rodadas registradas, de graça
@@ -17,7 +17,7 @@ Modelo de agora: o que o agente lê do banco (knowledge_base_ai.agent_config, no
   O portão (CI) não alcança esse banco: confere a prova em qualquer modelo e mostra em qual foi.
 Verba do dia: US$ 0,90 (R$ 5), o gasto real de hoje + o previsto da rodada. Passou → para sem rodar. --libera-verba
   só quando o John diz "libera" na conversa; fica no registro.
-Registro: tests/evals/registro.jsonl (no git: é a prova que o portão confere). Respostas e gravações: tests/evals/runs/
+Registro: tests/evals/results/registro.jsonl (no git: é a prova que o portão confere). Respostas e gravações: tests/evals/runs/
   e tests/evals/gravacoes/ (fora do git: citam o vault).
 """
 from __future__ import annotations
@@ -34,9 +34,9 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[1]
 EVALS = RAIZ / "tests" / "evals"
-COMPORTAMENTO = "tests/evals/comportamento/"
-DESEMPENHO = "tests/evals/desempenho/"
-REGISTRO = EVALS / "registro.jsonl"
+COMPORTAMENTO = "tests/evals/component_behavior/"
+DESEMPENHO = "tests/evals/system_benchmark/"
+REGISTRO = EVALS / "results" / "registro.jsonl"
 RODADA = EVALS / "runs" / "ultima_rodada.json"
 PORTAO = RAIZ / "tests" / ".portao.json"
 GOLDEN_SET = "evals/v1_golden_set.json"
@@ -287,7 +287,7 @@ def cmd_portao(args) -> int:
     if sem_prova:
         mostrar_plano("qualquer modelo", sit, sem_prova, registro())
         sys.exit("comportamento sem prova nesta versão: não sobe. `python scripts/evals.py afetados --rodar`, commita "
-                 "tests/evals/registro.jsonl e sobe de novo.")
+                 "tests/evals/results/registro.jsonl e sobe de novo.")
     modelos = sorted({v["modelo"] for _, v, _ in sit.values() if v})
     head = git("rev-parse", "HEAD").strip()
     PORTAO.write_text(json.dumps({"commit": head, "quando": datetime.now().isoformat(timespec="minutes"),

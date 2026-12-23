@@ -29,7 +29,7 @@ jobs:
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
           tags: tag:github-action-ci-cd
 
-      # Free suite + the behaviour evals proven for this code (tests/evals/registro.jsonl).
+      # Free suite + the behaviour evals proven for this code (tests/evals/results/registro.jsonl).
       # No API key here on purpose: a paid call outside scripts/evals.py raises (tests/gravacao.py).
       - name: Deploy gate
         env:

@@ -33,7 +33,7 @@ def transporte(monkeypatch, tmp_path):
                                                                   "gravadas": 0, "segundos": 0.0, "modelos": [],
                                                                   "erros": []}))
     monkeypatch.setattr(gravacao, "_vezes", defaultdict(int))
-    monkeypatch.setattr(gravacao, "teste_atual", "tests/evals/comportamento/test_x.py::test_y")
+    monkeypatch.setattr(gravacao, "teste_atual", "tests/evals/component_behavior/x/test_x.py::test_y")
     return chegaram
 
 

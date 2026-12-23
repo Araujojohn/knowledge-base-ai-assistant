@@ -22,6 +22,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -90,10 +91,17 @@ def _recusa(request: httpx.Request) -> None:
                        "modelo, embedding nem rerank (eval: python scripts/evals.py afetados --rodar)")
 
 
+def _nome_na_chave(teste: str) -> str:
+    """A chave leva o caminho do teste, e os evals mudaram de pasta em 23/12: na chave vale o caminho de antes, pra
+    resposta já paga continuar servindo."""
+    teste = re.sub(r"^tests/evals/component_behavior/[^/]+/", "tests/evals/comportamento/", teste)
+    return teste.replace("tests/evals/system_benchmark/tasks/", "tests/evals/desempenho/", 1)
+
+
 def _chave(request: httpx.Request) -> str:
     pedido = hashlib.sha256(request.method.encode() + str(request.url).encode() + request.content).hexdigest()
     _vezes[(teste_atual, pedido)] += 1
-    return hashlib.sha256(f"{teste_atual}|{pedido}|{_vezes[(teste_atual, pedido)]}".encode()).hexdigest()[:40]
+    return hashlib.sha256(f"{_nome_na_chave(teste_atual)}|{pedido}|{_vezes[(teste_atual, pedido)]}".encode()).hexdigest()[:40]
 
 
 def _gravada(request: httpx.Request) -> tuple[Path, dict | None]:

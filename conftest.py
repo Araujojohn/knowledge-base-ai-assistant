@@ -57,33 +57,12 @@ def test_db(monkeypatch):
     yield conn
     conn.close()
 
-# ---------- fila de testes do PC (15/12): uma suíte por vez em todos os projetos; duas juntas derrubavam workers ----------
+# ---------- fila de testes do PC (15/12): a 2ª suíte só roda junto se houver RAM livre ----------
 
 def pytest_sessionstart(session):
-    """Espera na fila se a suíte de outro projeto (ou deste) já roda neste PC. A trava é um arquivo travado pelo sistema:
-    se a suíte morre, o sistema solta. Quem a suíte chama (pytest dentro de teste) herda FILA_DE_TESTES e não espera."""
-    import os
-    import sys
-    import time
+    """Fila de testes do PC: a regra é uma só pra todos os projetos e mora no arquivo abaixo. Onde ele não existe (CI, VPS), não há fila."""
+    import runpy
     from pathlib import Path
-    if hasattr(session.config, "workerinput") or os.environ.get("FILA_DE_TESTES"):   # filho do xdist ou pytest aninhado
-        return
-    arquivo = open(Path.home() / ".fila-de-testes.lock", "a+")
-    if sys.platform == "win32":
-        import msvcrt
-        avisou = False
-        while True:
-            try:
-                arquivo.seek(0)
-                msvcrt.locking(arquivo.fileno(), msvcrt.LK_NBLCK, 1)
-                break
-            except OSError:
-                if not avisou:
-                    print("\noutra suíte de testes está rodando neste PC: esperando na fila (~/.fila-de-testes.lock)", flush=True)
-                    avisou = True
-                time.sleep(5)
-    else:
-        import fcntl
-        fcntl.flock(arquivo, fcntl.LOCK_EX)
-    os.environ["FILA_DE_TESTES"] = "1"
-    session.config._fila_de_testes = arquivo   # aberto até o processo acabar
+    fila = Path.home() / ".claude" / "skills" / "melhorar-performance-do-pc" / "fila_de_testes.py"
+    if fila.exists():
+        runpy.run_path(str(fila))["entrar"](session)

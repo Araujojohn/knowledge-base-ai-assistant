@@ -4,7 +4,8 @@ WORKDIR /app
 
 COPY requirements.txt .
 
-RUN pip install -r requirements.txt
+# Nada roda pip depois do build: fora da imagem, junto com as libs que ele carrega dentro (e as falhas delas)
+RUN pip install -r requirements.txt && pip uninstall -y pip
 
 COPY . .
 

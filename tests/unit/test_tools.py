@@ -141,10 +141,12 @@ async def test_read_reaches_the_repo_map_and_the_other_readable_folders(requests
     await read.ainvoke({"path": "CLAUDE.md"})
     await read.ainvoke({"path": "projetos/TrustWise/Administração/x.md"})
     await read.ainvoke({"path": "memory/MEMORY.md"})
+    await read.ainvoke({"path": "convencoes/autonomia.md"})
     assert [url for _, url in requests_sent] == [
         f"{CONTENTS}/CLAUDE.md",
         f"{CONTENTS}/projetos/TrustWise/Administra%C3%A7%C3%A3o/x.md",
         f"{CONTENTS}/memory/MEMORY.md",
+        f"{CONTENTS}/convencoes/autonomia.md",
     ]
 
 

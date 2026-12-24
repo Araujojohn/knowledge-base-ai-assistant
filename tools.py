@@ -57,7 +57,7 @@ def get_db_connection():
 # What the agent may touch inside the knowledge base repo. Everything else
 # (.claude/, .github/, scripts) is code that runs on the owner's machine or in CI,
 # and the path below comes from the model, which a prompt injection can steer.
-READABLE = ["CLAUDE.md", "Base de conhecimento", "projetos", "memory"]
+READABLE = ["CLAUDE.md", "Base de conhecimento", "projetos", "memory", "convencoes"]
 WRITABLE = ["Base de conhecimento"]
 
 

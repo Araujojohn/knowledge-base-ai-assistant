@@ -36,7 +36,7 @@ if _POR_FORA:
     raise RuntimeError(f"{_POR_FORA} instalado: o Gemini sairia por fora da gravação (tests/gravacao.py)")
 
 HOSTS_PAGOS = ("api.anthropic.com", "api.openai.com", "generativelanguage.googleapis.com",
-               "api.cohere.com", "api.cohere.ai")
+               "api.cohere.com", "api.cohere.ai", "inference.celeris.ai")
 GRAVACOES = Path(__file__).parent / "evals" / "gravacoes"
 
 # US$ por 1 milhão de tokens (entrada, saída). Estimativa por cima, conferir com a fatura; modelo fora da tabela
@@ -45,6 +45,7 @@ PRECOS = {
     "claude-haiku": (1.00, 5.00), "claude-sonnet": (3.00, 15.00), "claude-opus": (15.00, 75.00),
     "gemini-2.5-flash-lite": (0.10, 0.40), "gemini-2.5-flash": (0.30, 2.50), "gemini": (1.25, 10.00),
     "gpt-5.4-mini": (0.75, 4.50), "gpt-4o-mini": (0.15, 0.60),
+    "celeris-1": (0.20, 0.70),
     "text-embedding-3-small": (0.02, 0.0),
 }
 PRECO_DESCONHECIDO = (15.00, 75.00)

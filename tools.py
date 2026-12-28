@@ -8,7 +8,7 @@ import requests
 import psycopg
 import json
 import cohere
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 load_dotenv()
 client = httpx.AsyncClient()
@@ -95,6 +95,40 @@ def safe_path(path: str, allowed_folders: list[str]) -> str:
     return quote(path, safe="/")
 
 
+COUNT_MARK = "\n\n[counted by the tool, not part of the file - a full list has every name, in this order]"
+
+
+def count_items(text: str) -> str:
+    """
+    Count and name the sections and table rows of a markdown file. A small model that
+    reads 24 items may answer 23, so the count comes from here. "" when the file has
+    no long list.
+    """
+    groups = {}
+    last_header = ""
+    inside_code = False
+    for line in text.splitlines():
+        if line.startswith("```"):
+            inside_code = not inside_code
+        elif inside_code:
+            continue
+        elif line.startswith("#"):
+            level, _, last_header = line.partition(" ")
+            groups.setdefault(f'sections "{level}"', []).append(last_header)
+        elif line.startswith("|"):
+            rows = groups.setdefault(f'rows in the table under "{last_header}"', [])
+            if set(line) <= set("|-: "):
+                rows.pop()  # the line above the |---| is the column names, not an item
+            else:
+                rows.append(line.split("|")[1].strip())
+
+    result = ""
+    for kind, names in groups.items():
+        if len(names) > 5:
+            result += f"\n{len(names)} {kind}: {'; '.join(names)}"
+    return COUNT_MARK + result if result else ""
+
+
 @tool
 async def read(path: str) -> str:
     """
@@ -116,9 +150,8 @@ async def read(path: str) -> str:
     )
 
     response.raise_for_status()
-    result = response.text
 
-    return result
+    return response.text + count_items(response.text)
 
 
 @tool
@@ -158,6 +191,80 @@ async def list_files(path: str = "") -> str:
     return result
 
 
+async def get_file(path: str) -> dict | None:
+    """Return the file as GitHub describes it (sha + base64 content), or None if it does not exist."""
+    response = await client.get(
+        url=f"https://api.github.com/repos/{owner}/{repo}/contents/{path}",
+        headers={
+            "Authorization": f"Bearer {GITHUB_TOKEN}",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    try:
+        response.raise_for_status()
+    except httpx.HTTPStatusError as error:
+        if error.response.status_code == 404:
+            return None
+        raise
+    return response.json()
+
+
+async def commit_file(path: str, content: str, commit_message: str, existing: dict | None) -> str:
+    """Commit the whole content of a file and return its path."""
+    body = {
+        "message": commit_message,
+        "content": base64.b64encode(content.encode("utf-8")).decode("utf-8"),
+    }
+    # GitHub only accepts an update that names the version it replaces
+    if existing is not None:
+        body["sha"] = f"{existing['sha']}"
+
+    response = await client.put(
+        url=f"https://api.github.com/repos/{owner}/{repo}/contents/{path}",
+        headers={
+            "Authorization": f"Bearer {GITHUB_TOKEN}",
+            "Content-Type": "application/json",
+        },
+        json=body,
+    )
+    response.raise_for_status()
+    return response.json()["content"]["path"]
+
+
+def writable_path(path: str) -> str:
+    if not path.endswith(".md"):
+        raise ValueError(f"Path not allowed: {path!r}. Only .md files can be written.")
+    return safe_path(path, WRITABLE)
+
+
+@tool
+async def add_note(path: str, note: str) -> str:
+    """
+    Save something the user wants to keep: a note, reminder, appointment, idea, fact
+    or decision. This is the tool for "note", "write down", "remember", "remind me",
+    "add to my list": the knowledge base is the user's notebook and agenda.
+    Adds the text to the end of the file and keeps everything already in it.
+    Nothing is saved until this tool answers "Saved".
+    path: an existing .md file inside "Base de conhecimento/" whose subject fits the
+    note. CLAUDE.md (the map of the repo) says which file is for what: read it first,
+    never guess the name.
+    note: only the new text, written like the lines already in the file.
+    """
+    path = writable_path(path)
+    existing = await get_file(path)
+    # a guessed name would become a new file nobody reads, so it is an error, not a new file
+    if existing is None:
+        raise ValueError(
+            f"Nothing was saved: {unquote(path)!r} does not exist. Read CLAUDE.md to find "
+            "the right file and call add_note again."
+        )
+    current = base64.b64decode(existing["content"]).decode("utf-8")
+    content = f"{current.rstrip()}\n{note}\n"
+
+    saved_path = await commit_file(path, content, f"add note to {unquote(path)}", existing)
+    return f"Saved in {saved_path}"
+
+
 @tool
 async def write(
     path: str,
@@ -165,73 +272,21 @@ async def write(
     commit_message: str,
 ) -> str:
     """
-    Create or edit a file on GitHub.
-    Use it whenever you need to create, edit or update a piece of information or a
-    file in the knowledge base.
-    Important: on an edit, the endpoint expects "content" to carry the whole file,
-    not just the part that changed.
+    Replace the whole content of a file, or create one.
+    Use it to correct, reorganize or delete text that is already in a file; to only
+    add something new, use `add_note`.
+    Important: read the file first. "content" must carry the whole file, not just the
+    part that changed - whatever is left out is deleted.
     Only .md files inside "Base de conhecimento/" can be written.
     """
-    if not path.endswith(".md"):
-        raise ValueError(f"Path not allowed: {path!r}. Only .md files can be written.")
-    path = safe_path(path, WRITABLE)
-
-    content_base64 = base64.b64encode(content.encode("utf-8")).decode("utf-8")
-
-    url = f"https://api.github.com/repos/{owner}/{repo}/contents/{path}"
-
-    headers = {
-        "Authorization": f"Bearer {GITHUB_TOKEN}",
-        "Content-Type": "application/json",
-    }
-
-    ## Checks the endpoint for the given path and returns its sha if the file exists
-    try:
-        get_sha = await client.get(
-            url=url,
-            headers={
-                "Authorization": f"Bearer {GITHUB_TOKEN}",
-                "Accept": "application/vnd.github+json",
-            },
-        )
-        get_sha.raise_for_status()
-        file_sha = get_sha.json()["sha"]
-    except httpx.HTTPStatusError as error:
-        if error.response.status_code == 404:
-            file_sha = "none"
-        else:
-            raise
-
-    if file_sha == "none":
-        body = {
-            "message": f"{commit_message}",
-            "content": f"{content_base64}",
-        }
-    else:
-        body = {
-            "message": f"{commit_message}",
-            "content": f"{content_base64}",
-            "sha": f"{file_sha}",
-        }
-
-    response = await client.put(url=url, headers=headers, json=body)
-
-    response.raise_for_status()
-
-    result = response.json()["content"]["path"]
-
-    return result
+    path = writable_path(path)
+    content = content.split(COUNT_MARK)[0]
+    return await commit_file(path, content, commit_message, await get_file(path))
 
 
-@tool
-def search(
-    query: str,
-):
+def find_chunks(query: str) -> list[tuple]:
     """
-    Hybrid search - the DEFAULT tool for any information need. Try this one first,
-    even for broad or open-ended questions (semantic search via embeddings +
-    keyword search via FTS + reranking).
-    TIP: enrich the query, both semantically and with keywords.
+    Hybrid search over the indexed knowledge base: (header, content, path, score), best first.
     # embeds the question
     # query Postgres for the top 20 chunks by similarity to the question
     # turn the question into an FTS query and take the top 20 by FTS rank
@@ -302,4 +357,28 @@ def search(
         conn.close()
 
 
-tools = [read, list_files, write, search]
+@tool
+def search(query: str) -> str:
+    """
+    Search the whole knowledge base by meaning and by keyword. The DEFAULT tool: use
+    it first to find a fact, or to find which file holds the answer.
+    Returns the 5 best excerpts, each with the path of its file. Excerpts are not the
+    whole file: to list, count, add up or compare ALL of something (the most, the
+    least), `read` the file next.
+    query: the subject in a few words, with synonyms, in the user's language - e.g.
+    "endereço residencial rua CEP". No answer in the excerpts? Search again with
+    other words before saying it does not exist.
+    """
+    excerpts = []
+    for header, content, path, _score in find_chunks(query):
+        excerpts.append(f"[{path}]\n{header}\n{content}")
+
+    warning = (
+        "These are only the 5 best excerpts, there may be more in the files. If the user "
+        "wants a list (all of them, or all from one client, month, type...), a count, a "
+        "total or the most/least, `read` the file before answering."
+    )
+    return "\n\n---\n\n".join(excerpts + [warning])
+
+
+tools = [read, list_files, add_note, write, search]

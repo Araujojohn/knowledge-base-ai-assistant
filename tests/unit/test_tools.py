@@ -1,3 +1,6 @@
+import base64
+import json
+
 import tools
 from tools import read, list_files, write
 from unittest.mock import patch, AsyncMock, Mock
@@ -169,3 +172,120 @@ async def test_write_sends_get_and_put_to_the_same_encoded_path(requests_sent):
     )
     url = f"{CONTENTS}/Base%20de%20conhecimento/life-areas/new-file.md"
     assert requests_sent == [("GET", url), ("PUT", url)]
+
+
+# ---- add_note: a small model asked to rewrite the whole file either refuses or loses what was there ----
+
+
+@pytest.fixture
+def github_file(monkeypatch):
+    """A fake GitHub holding files in memory: {path: text}. Records the commits it receives."""
+    files, commits = {}, []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.split("/contents/")[1]
+        if request.method == "PUT":
+            body = json.loads(request.content)
+            files[path] = base64.b64decode(body["content"]).decode("utf-8")
+            commits.append(body)
+            return httpx.Response(200, json={"content": {"path": path}}, request=request)
+        if path not in files:
+            return httpx.Response(404, request=request)
+        content = base64.b64encode(files[path].encode("utf-8")).decode("utf-8")
+        return httpx.Response(200, json={"sha": "abc", "content": content}, request=request)
+
+    monkeypatch.setattr(
+        tools, "client", httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    )
+    return files, commits
+
+
+@pytest.mark.asyncio
+async def test_add_note_keeps_everything_that_was_in_the_file(github_file):
+    files, commits = github_file
+    path = "Base de conhecimento/lembretes.md"
+    files[path] = "# Lembretes\n\n- renovar o seguro da casa\n"
+
+    result = await tools.add_note.ainvoke({"path": path, "note": "- dentista às 15h"})
+
+    assert files[path] == "# Lembretes\n\n- renovar o seguro da casa\n- dentista às 15h\n"
+    assert commits[0]["sha"] == "abc"
+    assert path in result
+
+
+@pytest.mark.asyncio
+async def test_add_note_refuses_a_file_that_does_not_exist(github_file):
+    """The model guessed "Lembretes.md" and the note went to a new file nobody reads."""
+    _, commits = github_file
+    with pytest.raises(ValueError, match="CLAUDE.md"):
+        await tools.add_note.ainvoke({"path": "Base de conhecimento/Lembretes.md", "note": "- a"})
+    assert commits == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["projetos/x.md", "Base de conhecimento/x.py", "Base de conhecimento/../CLAUDE.md"])
+async def test_add_note_writes_only_where_write_can(path, github_file):
+    _, commits = github_file
+    with pytest.raises(ValueError):
+        await tools.add_note.ainvoke({"path": path, "note": "a"})
+    assert commits == []
+
+
+# ---- search: the model took 5 excerpts for the whole file and answered "all" with 3 of 24 projects ----
+
+
+def test_search_names_the_file_of_each_excerpt_and_says_it_is_partial(monkeypatch):
+    chunks = [
+        ("## Alpha", "client: one", "projetos/indice.md", 0.03),
+        ("## Beta", "client: two", "infra/x.md", 0.02),
+    ]
+    monkeypatch.setattr(tools, "find_chunks", lambda query: chunks)
+
+    result = tools.search.invoke({"query": "projects"})
+
+    assert "projetos/indice.md" in result and "infra/x.md" in result
+    assert "## Alpha" in result and "client: two" in result
+    assert "excerpts" in result and "read" in result
+
+
+# ---- read: the model read all 24 projects and still answered 23; counting is a job for code ----
+
+
+def test_count_items_counts_sections_and_table_rows_by_name():
+    sections = "# Index\n" + "".join(f"## P{n}\ntext\n" for n in range(1, 8))
+    table = "# Active\n| Name | Cost |\n|---|---|\n" + "".join(f"| T{n} | {n} |\n" for n in range(1, 9))
+    code = "```bash\n" + "# comment\n" * 9 + "```\n"
+
+    result = tools.count_items(sections + table + code)
+
+    assert "7 sections" in result and "P1; P2; P3; P4; P5; P6; P7" in result
+    assert '8 rows in the table under "Active"' in result and "T1; T2" in result
+    assert "Name" not in result and "comment" not in result
+
+
+def test_count_items_says_nothing_about_short_files():
+    assert tools.count_items("# Title\n## A\ntext\n## B\n") == ""
+
+
+@pytest.mark.asyncio
+async def test_the_count_shown_by_read_never_goes_back_into_the_file(monkeypatch):
+    """`write` receives the whole file rewritten by the model, which copies what `read` showed."""
+    text = "".join(f"## P{n}\n" for n in range(9))
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "PUT":
+            sent.append(base64.b64decode(json.loads(request.content)["content"]).decode("utf-8"))
+            return httpx.Response(200, json={"content": {"path": "x"}}, request=request)
+        if "raw" in request.headers["Accept"]:
+            return httpx.Response(200, text=text, request=request)
+        return httpx.Response(200, json={"sha": "abc"}, request=request)
+
+    monkeypatch.setattr(tools, "client", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    path = "Base de conhecimento/x.md"
+
+    shown = await read.ainvoke({"path": path})
+    await write.ainvoke({"path": path, "content": shown, "commit_message": "m"})
+
+    assert "9 sections" in shown
+    assert sent == [text]

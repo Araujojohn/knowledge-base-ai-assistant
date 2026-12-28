@@ -1,7 +1,7 @@
 import pytest
 import pytest_asyncio
 import logging
-from nodes import agent_node, safe_message_window
+from nodes import agent_node, build_model, safe_message_window
 import sentinel_erros
 from unittest.mock import patch, AsyncMock, Mock
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -95,3 +95,18 @@ def test_safe_message_window_keeps_a_short_history_whole():
     messages = [HumanMessage("question"), *tool_round("a"), AIMessage("answer")]
 
     assert safe_message_window(messages, n=30) == messages
+
+
+# The model comes from the database as "provider:model"; Celeris needs its own address and key.
+def test_build_model_sends_celeris_to_its_own_address(monkeypatch):
+    monkeypatch.setenv("CELERIS_API_KEY", "test-key")
+    model = build_model("celeris:celeris-1")
+    assert model.model_name == "celeris-1"
+    assert model.openai_api_base == "https://inference.celeris.ai/celeris-1/v1"
+    assert model.openai_api_key.get_secret_value() == "test-key"
+
+
+def test_build_model_keeps_the_other_providers_as_they_were(monkeypatch):
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+    model = build_model("google_genai:gemini-flash-lite-latest")
+    assert type(model).__name__ == "ChatGoogleGenerativeAI"

@@ -7,7 +7,7 @@ from tools import search
 
 
 @pytest.mark.asyncio
-async def test_rag_pipeline_and_search_tool_chunk_retrieval(test_db, monkeypatch, record_property):
+async def test_rag_pipeline_and_search_tool_chunk_retrieval(test_db, monkeypatch):
     """
     Behaviour eval: run the whole RAG pipeline against an empty TEST database,
     then check that the agent's search tool retrieves the right chunk back.
@@ -61,7 +61,6 @@ async def test_rag_pipeline_and_search_tool_chunk_retrieval(test_db, monkeypatch
         {"query": "Qual é a Palavra Chave Secreta do Arquivo de Teste?"}
     )
 
-    # 3. call the search tool and check the secret keyword came back in the chunks
-    positions = [i for i, chunk in enumerate(search_tool_result) if "abacaxi-quantico" in chunk[1]]
-    record_property("position_of_the_right_chunk", positions[0] if positions else None)
-    assert positions
+    # 3. the secret keyword came back, with the file it lives in
+    assert "abacaxi-quantico" in search_tool_result
+    assert "teste.md" in search_tool_result

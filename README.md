@@ -174,7 +174,7 @@ flowchart LR
 
     subgraph Agent["LangGraph"]
         NODE["agent_node<br/>(LLM, hot-swappable)"]
-        TOOLS["tools:<br/>read · list_files · write · search"]
+        TOOLS["tools:<br/>read · list_files · add_note · write · search"]
         NODE <--> TOOLS
     end
 
@@ -220,7 +220,7 @@ answer.
 ├── api.py        # composition root — /health, /chat, /ragsync
 ├── graph.py       # builds and compiles the StateGraph, streams the response
 ├── nodes.py        # agent_node — calls the model, trims the memory window
-├── tools.py        # read, list_files, write (GitHub) + search (hybrid RAG)
+├── tools.py        # read, list_files, add_note, write (GitHub) + search (hybrid RAG)
 ├── rag.py          # sync pipeline: GitHub diff → chunk → embed → Postgres
 ├── prompts.py      # the agent's system prompt
 ├── avisa.py        # delivers the response back to WhatsApp
@@ -308,7 +308,8 @@ Set these in a `.env` file:
 
 Which model the agent runs is not an environment variable — it is a row in
 Postgres, `knowledge_base_ai.agent_config`, keyed `llm_model` and holding a
-`provider:model` string such as `google_genai:gemini-flash-lite-latest`.
+`provider:model` string such as `google_genai:gemini-flash-lite-latest` or
+`celeris:celeris-1` (needs `CELERIS_API_KEY`).
 Changing it takes effect within five minutes, without a deploy.
 
 ```bash

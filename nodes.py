@@ -38,6 +38,23 @@ def check_ai_configs(conn):
     return configs
 
 
+def build_model(name: str):
+    """
+    Turn the "provider:model" saved in the database into a chat model.
+    Celeris speaks the OpenAI protocol, with the model name inside the URL.
+    """
+    provider, _, model = name.partition(":")
+    if provider == "celeris":
+        return init_chat_model(
+            f"openai:{model}",
+            base_url=f"https://inference.celeris.ai/{model}/v1",
+            api_key=os.getenv("CELERIS_API_KEY"),
+            # its default (2048) cuts a long list in half
+            max_tokens=8192,
+        )
+    return init_chat_model(name)
+
+
 cache = {"model": None, "checked_at": 0}
 
 
@@ -54,7 +71,7 @@ async def check_if_model_changed():
     seconds_passed = time.time() - last_search
     if seconds_passed > 300:
         configs = await asyncio.to_thread(fetch_model_config)
-        cache["model"] = init_chat_model(configs).bind_tools(tools)
+        cache["model"] = build_model(configs).bind_tools(tools)
         cache["checked_at"] = time.time()
     return cache["model"]
 

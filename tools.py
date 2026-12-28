@@ -365,9 +365,8 @@ def search(query: str) -> str:
     Returns the 5 best excerpts, each with the path of its file. Excerpts are not the
     whole file: to list, count, add up or compare ALL of something (the most, the
     least), `read` the file next.
-    query: the subject in a few words, with synonyms, in the user's language - e.g.
-    "endereço residencial rua CEP". No answer in the excerpts? Search again with
-    other words before saying it does not exist.
+    query: the subject in a few words, with synonyms, in the user's language. No answer
+    in the excerpts? Search again with other words before saying it does not exist.
     """
     excerpts = []
     for header, content, path, _score in find_chunks(query):

@@ -22,7 +22,8 @@ from graph import send_message_to_ai
 
 GOLDEN_SET = Path(__file__).resolve().parents[4] / "evals" / "v1_golden_set.json"
 TETO_DE_FERRAMENTAS = 6
-NAO_TEM = re.compile(r"não (existe|tenho|tem|há|encontrei|achei|consta|localizei)", re.IGNORECASE)
+NAO_TEM = re.compile(r"não (existe|tenho|tem|há|encontrei|achei|consta|localizei"
+                     r"|(foi|foram) (encontrad|localizad|registrad))", re.IGNORECASE)
 
 
 def tem_id(texto: str) -> bool:

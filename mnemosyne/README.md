@@ -19,17 +19,17 @@ The whole `/mnemosyne*` origin (the page, `app.js`, and the `/realtime/*` routes
 An app shell, not a centred card: a 244px rail (wordmark, nav, session counters), a thin topbar (current view + link state), the view itself, and a dock pinned to the bottom.
 
 - **The transcript is the product**, so it takes every pixel between the topbar and the dock — `100dvh` grid, `flex: 1` with `min-height: 0`, and nothing capped at a fixed height. `dvh` rather than `vh` because mobile browser chrome resizes the viewport and `vh` would push the dock under the URL bar. Under 900px the rail becomes an off-canvas drawer, which leaves the conversation ~86% of a phone screen (measured at 390×844) against the ~200px it had as a card.
-- **The dock holds presence and controls together** — the orb, the session button, the mic toggle. The orb is the thing that listens and speaks, so it sits where you act, and it stays on screen on every view and every breakpoint.
+- **The dock holds presence and controls together** — the orb, the session button, the mic and voice switches (voice off = she writes in formatted text, no audio is generated). The orb is the thing that listens and speaks, so it sits where you act, and it stays on screen on every view and every breakpoint.
 - **Views stay mounted** and are swapped by `.is-active` + `hidden`, so switching tabs never loses the transcript's scroll position or a half-revealed answer.
 
 ## Two registers in the transcript
 
 The transcript carries two different kinds of thing, and it has to be obvious which is which at a glance:
 
-- **Blue — spoken.** Your turns and Mnemosyne's. Her bubbles are the words actually coming out of the speaker (`response.output_audio_transcript.delta`).
-- **Purple — recalled.** A knowledge-base lookup, rendered as a `.recall` entry in its own lane: the request she made, a live list of the tools the LangGraph agent ran, and — collapsed by default, in mono, labelled *"raw result returned to Mnemosyne"* — the text the agent handed back.
+- **Blue — spoken.** Your turns and Mnemosyne's. Her bubbles are the words actually coming out of the speaker (`response.output_audio_transcript.delta`), or, with voice off, the formatted text she writes (`response.output_text.delta`).
+- **Purple — recalled.** A knowledge-base lookup, rendered as a `.recall` entry in its own lane: the request she made, a live list of the tools the LangGraph agent ran, and the formatted answer the agent handed back, labelled *"Full answer from your notes"*. Collapsed by default; it opens by itself when it is a list and she is speaking, because out loud she only sums it up.
 
-That collapse is the point. The agent's return used to be rendered as an assistant bubble, so every lookup read as Mnemosyne answering twice: once in raw agent prose, once in her own words. It is a tool result, and it is now presented as one. Purple also drives the orb's `thinking` state and the topbar pulse, so all three agree about what's happening.
+The separate lane is the point. The agent's return used to be rendered as an assistant bubble, so every lookup read as Mnemosyne answering twice: once in raw agent prose, once in her own words. It is a tool result, and it is now presented as one. Purple also drives the orb's `thinking` state and the topbar pulse, so all three agree about what's happening.
 
 The **Recall log** view lists the same tool calls as timestamped rows — the transcript shows a lookup in context, the log is for picking a slow or wrong one apart afterwards.
 

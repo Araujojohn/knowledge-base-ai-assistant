@@ -25,6 +25,7 @@ const DEBUG = new URLSearchParams(location.search).has("debug");
 const connectBtn = document.getElementById("connect-btn");
 const connectLabel = document.getElementById("connect-label");
 const micBtn = document.getElementById("mic-btn");
+const voiceBtn = document.getElementById("voice-btn");
 const statusDot = document.getElementById("status-dot");
 const statusText = document.getElementById("status-text");
 const transcriptEl = document.getElementById("transcript");
@@ -58,7 +59,10 @@ const metaRecalls = document.getElementById("meta-recalls");
 let pc = null;
 let dc = null;
 let micStream = null;
-let micMuted = false;
+let micSender = null; // the RTP sender the mic track plugs into, open even in a text-only session
+let micWanted = true; // the choice for the next Connect
+let micLive = false; // whether she can hear you right now
+let voiceOn = localStorage.getItem("mnemosyne-voice") !== "off";
 let sessionId = null;
 let connected = false;
 let toolCallInFlight = false;
@@ -160,6 +164,145 @@ function silenceFiller() {
     }
   }
   fillerBubbles.clear();
+}
+
+// ── Voice and microphone switches ──────────────────────────────────────
+// Voice off is not just a muted speaker: the session switches to text
+// output, so she writes for the screen (markdown, whole lists) instead of
+// producing a transcript of speech, and no audio is generated.
+const OUTPUT_NOTE = {
+  on: "[VOICE ON] The user is listening to you. Speak naturally. The full, formatted result of every lookup is also on their screen: for a long list, say how many items there are and the main ones, and mention that the full list is on the screen.",
+  off: "[VOICE OFF] The user is reading, not listening. Write for the screen in markdown: short paragraphs, headings and bullet lists when there is more than one item. When a lookup returns a list, include EVERY item, grouped as it came, each as **name** — what it is in a few words; never shorten it to a few examples or to names only. Do not narrate progress.",
+};
+
+function applyOutputMode() {
+  remoteAudio.muted = !voiceOn;
+  if (!dc || dc.readyState !== "open") return;
+  if (!voiceOn && audioPlaying) dc.send(JSON.stringify({ type: "output_audio_buffer.clear" }));
+  dc.send(
+    JSON.stringify({
+      type: "session.update",
+      session: { type: "realtime", output_modalities: [voiceOn ? "audio" : "text"] },
+    })
+  );
+  dc.send(
+    JSON.stringify({
+      type: "conversation.item.create",
+      item: {
+        type: "message",
+        role: "system",
+        content: [{ type: "input_text", text: voiceOn ? OUTPUT_NOTE.on : OUTPUT_NOTE.off }],
+      },
+    })
+  );
+}
+
+function refreshSwitches() {
+  const micOn = connected ? micLive : micWanted;
+  for (const [btn, on, name] of [
+    [micBtn, micOn, "Mic"],
+    [voiceBtn, voiceOn, "Voice"],
+  ]) {
+    btn.setAttribute("aria-checked", String(on));
+    btn.querySelector(".switch-label").textContent = `${name} ${on ? "on" : "off"}`;
+  }
+  micBtn.title = micOn ? "She can hear you — click to turn your microphone off" : "She can't hear you — click to turn your microphone on";
+  voiceBtn.title = voiceOn ? "She answers out loud — click to get text only" : "She answers in text only — click to hear her";
+  micBtn.classList.toggle("listening", connected && micLive);
+  if (connected) dockHint.textContent = micLive ? "Listening — just talk" : "Microphone off — type your message";
+  else dockHint.textContent = micWanted ? "Microphone access required · English or Portuguese" : "Text only · English or Portuguese";
+}
+
+async function attachMic() {
+  micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const [track] = micStream.getAudioTracks();
+  await micSender.replaceTrack(track);
+  metaMic.textContent = track.label || "Default input";
+}
+
+// ── Markdown ───────────────────────────────────────────────────────────
+// Only what the agent writes: headings, lists, tables, bold, code, links.
+// Everything is escaped before any tag is added — the text comes from a
+// model reading notes, so it never reaches the page as HTML.
+function inlineMarkdown(text) {
+  return text
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;")
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+}
+
+function renderMarkdown(source) {
+  const html = [];
+  const lists = []; // open lists, outermost first: { indent, tag }
+  let paragraph = [];
+  let table = false;
+  const closeParagraph = () => {
+    if (paragraph.length) html.push(`<p>${paragraph.join("<br>")}</p>`);
+    paragraph = [];
+  };
+  const closeLists = (indent = -1) => {
+    while (lists.length && lists.at(-1).indent > indent) html.push(`</li></${lists.pop().tag}>`);
+  };
+  const closeTable = () => {
+    if (table) html.push("</tbody></table></div>");
+    table = false;
+  };
+
+  for (const line of source.split("\n")) {
+    const item = line.match(/^(\s*)([-*•]|\d+[.)])\s+(.*)$/);
+    const heading = line.match(/^#{1,6}\s+(.*)$/);
+    const row = line.match(/^\s*\|(.+)\|\s*$/);
+    if (!row) closeTable();
+
+    if (!line.trim()) {
+      closeParagraph(); // lists stay open: models leave blank lines between items
+    } else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
+      closeParagraph(); closeLists();
+    } else if (heading) {
+      closeParagraph(); closeLists();
+      html.push(`<h4>${inlineMarkdown(heading[1])}</h4>`);
+    } else if (row) {
+      closeParagraph(); closeLists();
+      const cells = row[1].split("|").map((c) => c.trim());
+      if (cells.every((c) => /^:?-+:?$/.test(c))) continue;
+      const tag = table ? "td" : "th";
+      const cellsHtml = `<tr>${cells.map((c) => `<${tag}>${inlineMarkdown(c)}</${tag}>`).join("")}</tr>`;
+      html.push(table ? cellsHtml : `<div class="md-table"><table><thead>${cellsHtml}</thead><tbody>`);
+      table = true;
+    } else if (item) {
+      closeParagraph();
+      const indent = item[1].length;
+      const tag = /\d/.test(item[2]) ? "ol" : "ul";
+      closeLists(indent);
+      const current = lists.at(-1);
+      if (current && current.indent === indent && current.tag === tag) {
+        html.push("</li>");
+      } else {
+        if (current && current.indent === indent) html.push(`</li></${lists.pop().tag}>`);
+        html.push(tag === "ol" ? `<ol start="${parseInt(item[2], 10)}">` : "<ul>");
+        lists.push({ indent, tag });
+      }
+      html.push(`<li>${inlineMarkdown(item[3])}`);
+    } else if (lists.length && /^\s/.test(line)) {
+      html.push(`<br>${inlineMarkdown(line.trim())}`); // continuation of the item above
+    } else {
+      closeLists();
+      paragraph.push(inlineMarkdown(line.trim()));
+    }
+  }
+  closeParagraph(); closeLists(); closeTable();
+  return html.join("");
+}
+
+// Written replies are redrawn whole on each piece: a piece can end in the
+// middle of a "**", which only becomes bold once the rest arrives.
+function appendWritten(bubble, text) {
+  bubble._source = (bubble._source ?? "") + text;
+  bubble.classList.add("md");
+  bubble.innerHTML = renderMarkdown(bubble._source);
+  scrollTranscriptToBottom();
 }
 
 // ── Icons (inline, one set, matched to the markup's stroke weight) ──────
@@ -358,9 +501,9 @@ function addAssistantMessage() {
 
 // ── Recall entry — a knowledge-base lookup, in its own register ────────
 // Holds: the request Mnemosyne made, a live list of the tools the LangGraph
-// agent ran, and the raw text it returned. The raw text is collapsed by
-// default and labelled as what it is — it is the tool's output, and showing
-// it as an assistant bubble made it read as a second, clumsier Mnemosyne.
+// agent ran, and the full answer it returned, labelled as what it is —
+// showing it as an assistant bubble made it read as a second, clumsier
+// Mnemosyne. Collapsed, except for a list she only sums up out loud.
 function addRecall(request) {
   const el = document.createElement("div");
   el.className = "recall";
@@ -377,8 +520,8 @@ function addRecall(request) {
     '<p class="recall-ask"></p>' +
     '<div class="recall-steps"></div>' +
     '<div class="recall-body">' +
-    '<div class="recall-body-label">Raw result returned to Mnemosyne</div>' +
-    '<div class="recall-answer"></div>' +
+    '<div class="recall-body-label">Full answer from your notes</div>' +
+    '<div class="recall-answer md"></div>' +
     "</div>";
 
   el.querySelector(".recall-ask").textContent = request ? `“${request}”` : "(no request text)";
@@ -413,7 +556,7 @@ function addRecall(request) {
       return row;
     },
     setAnswer(text) {
-      el.querySelector(".recall-answer").textContent = text;
+      el.querySelector(".recall-answer").innerHTML = renderMarkdown(text);
     },
     finish(ok, text) {
       clearInterval(tick);
@@ -425,7 +568,13 @@ function addRecall(request) {
         s.classList.remove("running");
         s.classList.add(ok ? "done" : "failed");
       });
-      if (text !== undefined) el.querySelector(".recall-answer").textContent = text;
+      if (text !== undefined) el.querySelector(".recall-answer").innerHTML = renderMarkdown(text);
+      // Out loud she sums a list up, so the whole one opens on screen. With
+      // voice off her own reply already carries every item.
+      if (ok && voiceOn && el.querySelectorAll(".recall-answer li").length > 3) {
+        el.classList.add("open");
+        head.setAttribute("aria-expanded", "true");
+      }
       scrollTranscriptToBottom();
     },
   };
@@ -525,6 +674,10 @@ async function queryKnowledgeBase(request, onAnswer, onProgress) {
   }
   consumeLine(buffer); // flush a final line with no trailing "\n", if any
 
+  // The agent broke midway: the stream just ends. Left as an empty result she
+  // would read it as "nothing in your notes", which is false.
+  if (!finalAnswer.trim()) throw new Error("the search stopped before answering");
+
   return finalAnswer;
 }
 
@@ -581,7 +734,7 @@ async function handleFunctionCall(name, callId, argsJson) {
         },
       })
     );
-    if (!narratedOnce) {
+    if (voiceOn && !narratedOnce) {
       narratedOnce = true;
       narrationRequested = true;
       requestResponse();
@@ -738,6 +891,17 @@ function handleServerEvent(raw) {
       typewriterAppend(bubble, event.delta);
       break;
     }
+    // Same reply with voice off: written text instead of a transcript.
+    case "response.output_text.delta": {
+      if (silencedResponses.has(event.response_id)) break;
+      let bubble = responseBubbles.get(event.response_id);
+      if (!bubble) {
+        bubble = addAssistantMessage();
+        responseBubbles.set(event.response_id, bubble);
+      }
+      appendWritten(bubble, event.delta);
+      break;
+    }
     case "response.done": {
       // Safety net: if the buffer events above never fired for some reason,
       // don't leave the orb stuck showing "speaking" forever.
@@ -791,11 +955,12 @@ function handleServerEvent(raw) {
   }
 }
 
-// withMic=false is a text-only session: no microphone prompt, a receive-only
-// audio track so she still answers out loud. Started by sending a typed
-// message while disconnected; Connect always starts a voice session.
-async function connect({ withMic = true } = {}) {
+// withMic=false starts without the microphone (no permission prompt). The
+// audio line is still negotiated both ways, so the mic switch can plug a
+// track into it later without a new connection.
+async function connect({ withMic = micWanted } = {}) {
   connectBtn.disabled = true;
+  micBtn.disabled = true; // its choice is already taken; back once the line is open
   setStatus("Connecting…", "connecting");
   setOrbState("connecting");
 
@@ -810,14 +975,10 @@ async function connect({ withMic = true } = {}) {
       setupAudioAnalyser(e.streams[0]);
     };
 
-    if (withMic) {
-      micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      micStream.getTracks().forEach((track) => pc.addTrack(track, micStream));
-      metaMic.textContent = micStream.getAudioTracks()[0]?.label || "Default input";
-    } else {
-      pc.addTransceiver("audio", { direction: "recvonly" });
-      metaMic.textContent = "Off (text only)";
-    }
+    micSender = pc.addTransceiver("audio", { direction: "sendrecv" }).sender;
+    if (withMic) await attachMic();
+    else metaMic.textContent = "Off";
+    micLive = withMic;
 
     dc = pc.createDataChannel("oai-events");
     dc.addEventListener("message", (e) => handleServerEvent(e.data));
@@ -832,14 +993,10 @@ async function connect({ withMic = true } = {}) {
       connectBtn.classList.remove("btn-primary");
       connectBtn.classList.add("btn-danger");
       connectBtn.disabled = false;
-      if (withMic) {
-        micBtn.disabled = false;
-        micBtn.classList.add("listening");
-        dockHint.textContent = "Listening — just talk";
-        scheduleFade(addSystemLine("Connected. Start talking."));
-      } else {
-        dockHint.textContent = "Text only — microphone off";
-      }
+      micBtn.disabled = false;
+      applyOutputMode();
+      refreshSwitches();
+      if (withMic) scheduleFade(addSystemLine("Connected. Start talking."));
       if (pendingTypedText) {
         sendTypedMessage(pendingTypedText);
         pendingTypedText = null;
@@ -899,7 +1056,8 @@ function cleanup() {
   dc = null;
   pc = null;
   micStream = null;
-  micMuted = false;
+  micSender = null;
+  micLive = false;
   audioCtx = null;
   analyser = null;
   levelData = null;
@@ -910,11 +1068,8 @@ function cleanup() {
   responseBubbles.clear();
   refreshUptime();
   metaMic.textContent = "—";
-  micBtn.classList.remove("muted", "listening");
-  micBtn.disabled = true;
-  micBtn.setAttribute("aria-label", "Mute microphone");
-  micBtn.title = "Mute microphone";
-  dockHint.textContent = "Microphone access required · English or Portuguese";
+  micBtn.disabled = false;
+  refreshSwitches();
   setOrbState("");
 }
 
@@ -969,16 +1124,41 @@ composer.addEventListener("submit", (e) => {
   }
 });
 
-micBtn.addEventListener("click", () => {
-  if (!micStream) return;
-  micMuted = !micMuted;
-  micStream.getTracks().forEach((t) => (t.enabled = !micMuted));
-  micBtn.classList.toggle("muted", micMuted);
-  micBtn.classList.toggle("listening", !micMuted);
-  const label = micMuted ? "Unmute microphone" : "Mute microphone";
-  micBtn.setAttribute("aria-label", label);
-  micBtn.title = label;
-  dockHint.textContent = micMuted ? "Microphone muted — she can't hear you" : "Listening — just talk";
+micBtn.addEventListener("click", async () => {
+  if (!connected) {
+    micWanted = !micWanted;
+    refreshSwitches();
+    return;
+  }
+  const turnOn = !micLive;
+  if (turnOn && !micStream) {
+    // Session started by typing: the browser asks for the microphone now.
+    micBtn.disabled = true;
+    try {
+      await attachMic();
+    } catch (err) {
+      scheduleFade(addSystemLine(`Microphone: ${err.message}`, "error"));
+      return;
+    } finally {
+      micBtn.disabled = false;
+    }
+    if (!connected) return; // session ended while the browser was asking
+  }
+  // Off sends silence rather than dropping the track, so a sentence cut in
+  // half still ends for the server's voice detection.
+  micStream?.getTracks().forEach((t) => (t.enabled = turnOn));
+  micLive = turnOn;
+  micWanted = turnOn;
+  refreshSwitches();
+});
+
+voiceBtn.addEventListener("click", () => {
+  voiceOn = !voiceOn;
+  localStorage.setItem("mnemosyne-voice", voiceOn ? "on" : "off");
+  applyOutputMode();
+  refreshSwitches();
 });
 
 refreshUptime();
+applyOutputMode();
+refreshSwitches();

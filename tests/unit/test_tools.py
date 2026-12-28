@@ -214,9 +214,10 @@ async def test_add_note_keeps_everything_that_was_in_the_file(github_file):
 
 
 @pytest.mark.asyncio
-async def test_add_note_refuses_a_file_that_does_not_exist(github_file):
+async def test_add_note_refuses_a_file_that_does_not_exist(github_file, monkeypatch):
     """The model guessed "Lembretes.md" and the note went to a new file nobody reads."""
     _, commits = github_file
+    monkeypatch.setattr(tools, "indexed_paths", lambda: [])
     with pytest.raises(ValueError, match="CLAUDE.md"):
         await tools.add_note.ainvoke({"path": "Base de conhecimento/Lembretes.md", "note": "- a"})
     assert commits == []
@@ -302,3 +303,28 @@ async def test_the_count_shown_by_read_never_goes_back_into_the_file(monkeypatch
 
     assert "9 sections" in shown
     assert sent == [text]
+
+
+# ---- absent names: search always returns the closest chunks, and the model gave the neighbour's account ID ----
+
+
+def test_search_says_which_asked_name_is_in_no_result():
+    chunks = [("## Conta", "Renault Jorlan DF: act_1", "clientes/renault.md", 0.03)]
+    assert "NOT FOUND in any result: Subaru." in tools.absent_names("Subaru Jorlan DF conta", chunks)
+
+
+def test_search_does_not_flag_synonyms_or_names_written_without_accent():
+    """Flagging every absent word made the model deny things that were in the excerpts."""
+    chunks = [("## Exames", "vitamina D 34 (Goiania)", "corpo/saude.md", 0.03)]
+    assert tools.absent_names("níveis de vitamina D exames Goiânia Saúde", chunks) == ""
+
+
+@pytest.mark.asyncio
+async def test_add_note_on_a_wrong_path_suggests_the_files_that_exist(github_file, monkeypatch):
+    """Without a suggestion the model tried the same wrong path twice and then said it had saved."""
+    monkeypatch.setattr(
+        tools, "indexed_paths",
+        lambda: ["Base de conhecimento/ideias.md", "Base de conhecimento/financas/financas.md"],
+    )
+    with pytest.raises(ValueError, match=r"Did you mean.*Base de conhecimento/ideias\.md"):
+        await tools.add_note.ainvoke({"path": "Base de conhecimento/ideias/ideias.md", "note": "- a"})

@@ -3,6 +3,9 @@ from dotenv import load_dotenv
 import os
 from langchain_core.tools import tool
 import base64
+import difflib
+import re
+import unicodedata
 from openai import OpenAI
 import requests
 import psycopg
@@ -126,7 +129,10 @@ def count_items(text: str) -> str:
     for kind, names in groups.items():
         if len(names) > 5:
             numbered = "\n".join(f"{n}. {name}" for n, name in enumerate(names, 1))
-            result += f"\n{len(names)} {kind}:\n{numbered}\n"
+            result += (
+                f"\n{len(names)} {kind}:\n{numbered}\n"
+                f"A complete answer about these has {len(names)} numbered lines, 1 to {len(names)}.\n"
+            )
     return COUNT_MARK + result if result else ""
 
 
@@ -232,6 +238,12 @@ async def commit_file(path: str, content: str, commit_message: str, existing: di
     return response.json()["content"]["path"]
 
 
+def indexed_paths() -> list[str]:
+    """Every file of the knowledge base, from the search index."""
+    with get_db_connection() as conn:
+        return [path for (path,) in conn.execute("SELECT path FROM knowledge_base_ai.files")]
+
+
 def writable_path(path: str) -> str:
     if not path.endswith(".md"):
         raise ValueError(f"Path not allowed: {path!r}. Only .md files can be written.")
@@ -255,9 +267,10 @@ async def add_note(path: str, note: str) -> str:
     existing = await get_file(path)
     # a guessed name would become a new file nobody reads, so it is an error, not a new file
     if existing is None:
+        similar = difflib.get_close_matches(unquote(path), indexed_paths(), n=3, cutoff=0.6)
         raise ValueError(
-            f"Nothing was saved: {unquote(path)!r} does not exist. Read CLAUDE.md to find "
-            "the right file and call add_note again."
+            f"NOTHING WAS SAVED: {unquote(path)!r} does not exist. Did you mean one of {similar}? "
+            "Otherwise read CLAUDE.md to find the right file. Call add_note again."
         )
     current = base64.b64decode(existing["content"]).decode("utf-8")
     content = f"{current.rstrip()}\n{note}\n"
@@ -358,6 +371,31 @@ def find_chunks(query: str) -> list[tuple]:
         conn.close()
 
 
+def plain(text: str) -> str:
+    """Lower case, no accents: "Endereço" and "endereco" are the same word."""
+    decomposed = unicodedata.normalize("NFKD", text.lower())
+    return "".join(c for c in decomposed if not unicodedata.combining(c))
+
+
+def absent_names(query: str, chunks: list[tuple]) -> str:
+    """
+    Search always returns the 5 closest chunks, even when what was asked does not exist,
+    and the model then gives the neighbour's data. Code can tell for sure which names of
+    the query are in none of them. Only capitalized words: the others are synonyms the
+    model added to help the search.
+    """
+    found = plain(" ".join(f"{path} {header} {content}" for header, content, path, _score in chunks))
+    names = dict.fromkeys(re.findall(r"\b[A-ZÀ-Ý]\w{2,}", query))
+    absent = [name for name in names if plain(name) not in found]
+    if not absent:
+        return ""
+    return (
+        f"\n\nNOT FOUND in any result: {', '.join(absent)}. If that is the name of what the user "
+        "asked about, the knowledge base does not have it: answer that you do not have it. "
+        "Never give the data of another one in its place."
+    )
+
+
 @tool
 def search(query: str, needs_every_item: bool) -> str:
     """
@@ -378,11 +416,12 @@ def search(query: str, needs_every_item: bool) -> str:
             "Files that mention it, best first:\n" + "\n".join(paths) + "\n\n`read` the one that "
             "holds the full list. None looks like it? `read` CLAUDE.md, the map of the repo, "
             "which says the file of each subject."
+            + absent_names(query, chunks)
         )
 
     return "\n\n---\n\n".join(
         f"[excerpt of {path}]\n{header}\n{content}" for header, content, path, _score in chunks
-    )
+    ) + absent_names(query, chunks)
 
 
 tools = [read, list_files, add_note, write, search]

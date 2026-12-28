@@ -51,6 +51,8 @@ def build_model(name: str):
             api_key=os.getenv("CELERIS_API_KEY"),
             # its default (2048) cuts a long list in half
             max_tokens=8192,
+            # off by default; without it the model gives invented IDs and dates (same speed)
+            extra_body={"chat_template_kwargs": {"enable_thinking": True}},
         )
     return init_chat_model(name)
 

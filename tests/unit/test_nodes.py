@@ -104,6 +104,8 @@ def test_build_model_sends_celeris_to_its_own_address(monkeypatch):
     assert model.model_name == "celeris-1"
     assert model.openai_api_base == "https://inference.celeris.ai/celeris-1/v1"
     assert model.openai_api_key.get_secret_value() == "test-key"
+    # off by default there; without it the model answered with invented IDs and dates
+    assert model.extra_body == {"chat_template_kwargs": {"enable_thinking": True}}
 
 
 def test_build_model_keeps_the_other_providers_as_they_were(monkeypatch):

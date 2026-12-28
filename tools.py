@@ -377,22 +377,45 @@ def plain(text: str) -> str:
     return "".join(c for c in decomposed if not unicodedata.combining(c))
 
 
-def absent_names(query: str, chunks: list[tuple]) -> str:
+def file_texts(paths: list[str]) -> dict[str, str]:
+    """The whole indexed text of each file."""
+    with get_db_connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT files.path, string_agg(coalesce(chunks.header, '') || ' ' || chunks.content, ' ')
+            FROM knowledge_base_ai.files
+            JOIN knowledge_base_ai.chunks ON chunks.file_id = files.id
+            WHERE files.path = ANY(%s)
+            GROUP BY files.path
+            """,
+            (paths,),
+        )
+        return dict(rows.fetchall())
+
+
+def label_results(query: str, results: list[tuple[str, str]]) -> tuple[list[str], str]:
     """
-    Search always returns the 5 closest chunks, even when what was asked does not exist,
-    and the model then gives the neighbour's data. Code can tell for sure which names of
-    the query are in none of them. Only capitalized words: the others are synonyms the
-    model added to help the search.
+    Search always returns the closest results, even when what was asked does not exist, and
+    the model then gives the neighbour's data. Code can tell for sure which names of the
+    query a result does not have. Only capitalized words: the others are synonyms the model
+    added to help the search.
+    results: (path, text). Returns one label per result and a warning ("" when not needed).
     """
-    found = plain(" ".join(f"{path} {header} {content}" for header, content, path, _score in chunks))
-    names = dict.fromkeys(re.findall(r"\b[A-ZÀ-Ý]\w{2,}", query))
-    absent = [name for name in names if plain(name) not in found]
-    if not absent:
-        return ""
-    return (
-        f"\n\nNOT FOUND in any result: {', '.join(absent)}. If that is the name of what the user "
-        "asked about, the knowledge base does not have it: answer that you do not have it. "
-        "Never give the data of another one in its place."
+    names = list(dict.fromkeys(re.findall(r"\b[A-ZÀ-Ý]\w{2,}", query)))
+    labels = []
+    never_found = set(names)
+    for path, text in results:
+        searchable = plain(f"{path} {text}")
+        absent = [name for name in names if plain(name) not in searchable]
+        never_found &= set(absent)
+        labels.append(f"{path} - it is not about {', '.join(absent)}" if absent else path)
+
+    if not never_found:
+        return labels, ""
+    return labels, (
+        f"\n\nNOT FOUND in any result: {', '.join(n for n in names if n in never_found)}. If that "
+        "is the name of what the user asked about, the knowledge base does not have it: answer "
+        "that you do not have it. Never give the data of another one in its place."
     )
 
 
@@ -411,17 +434,23 @@ def search(query: str, needs_every_item: bool) -> str:
     chunks = find_chunks(query)
     if needs_every_item:
         # with excerpts in hand a small model answers "all" from them, so it gets none
-        paths = dict.fromkeys(path for _header, _content, path, _score in chunks)
+        paths = list(dict.fromkeys(path for _header, _content, path, _score in chunks))
+        texts = file_texts(paths)
+        labels, warning = label_results(query, [(path, texts[path]) for path in paths])
         return (
-            "Files that mention it, best first:\n" + "\n".join(paths) + "\n\n`read` the one that "
+            "Files that mention it, best first:\n" + "\n".join(labels) + "\n\n`read` the one that "
             "holds the full list. None looks like it? `read` CLAUDE.md, the map of the repo, "
-            "which says the file of each subject."
-            + absent_names(query, chunks)
+            "which says the file of each subject." + warning
         )
 
-    return "\n\n---\n\n".join(
-        f"[excerpt of {path}]\n{header}\n{content}" for header, content, path, _score in chunks
-    ) + absent_names(query, chunks)
+    labels, warning = label_results(
+        query, [(path, f"{header} {content}") for header, content, path, _score in chunks]
+    )
+    excerpts = [
+        f"[excerpt of {label}]\n{header}\n{content}"
+        for label, (header, content, _path, _score) in zip(labels, chunks)
+    ]
+    return "\n\n---\n\n".join(excerpts) + warning
 
 
 tools = [read, list_files, add_note, write, search]

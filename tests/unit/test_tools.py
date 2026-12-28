@@ -254,6 +254,7 @@ def test_search_for_a_fact_returns_excerpts_labelled_with_their_file(monkeypatch
 def test_search_for_every_item_returns_the_files_to_read_and_no_excerpt(monkeypatch):
     """With excerpts in hand the model answered "all" from them, even when warned they were partial."""
     monkeypatch.setattr(tools, "find_chunks", lambda query: CHUNKS)
+    monkeypatch.setattr(tools, "file_texts", lambda paths: dict.fromkeys(paths, ""))
 
     result = tools.search.invoke({"query": "projects", "needs_every_item": True})
 
@@ -308,15 +309,41 @@ async def test_the_count_shown_by_read_never_goes_back_into_the_file(monkeypatch
 # ---- absent names: search always returns the closest chunks, and the model gave the neighbour's account ID ----
 
 
-def test_search_says_which_asked_name_is_in_no_result():
-    chunks = [("## Conta", "Renault Jorlan DF: act_1", "clientes/renault.md", 0.03)]
-    assert "NOT FOUND in any result: Subaru." in tools.absent_names("Subaru Jorlan DF conta", chunks)
+ACCOUNTS = [
+    ("## Conta", "Renault Jorlan DF: act_1", "clientes/renault.md", 0.03),
+    ("## Rivais", "Honda, Toyota", "concorrentes.md", 0.02),
+]
 
 
-def test_search_does_not_flag_synonyms_or_names_written_without_accent():
+def test_search_says_which_asked_name_is_in_no_result(monkeypatch):
+    monkeypatch.setattr(tools, "find_chunks", lambda query: ACCOUNTS)
+    result = tools.search.invoke({"query": "Subaru Jorlan DF conta", "needs_every_item": False})
+    assert "NOT FOUND in any result: Subaru." in result
+
+
+def test_each_excerpt_says_which_asked_name_it_does_not_have(monkeypatch):
+    """"Honda" in a list of competitors hid the warning, and Renault's ID was given as Honda's."""
+    monkeypatch.setattr(tools, "find_chunks", lambda query: ACCOUNTS)
+    result = tools.search.invoke({"query": "Honda Jorlan DF conta", "needs_every_item": False})
+    assert "[excerpt of clientes/renault.md - it is not about Honda]" in result
+    assert "[excerpt of concorrentes.md - it is not about Jorlan]" in result
+
+
+def test_each_file_says_which_asked_name_it_does_not_have_anywhere(monkeypatch):
+    monkeypatch.setattr(tools, "find_chunks", lambda query: ACCOUNTS)
+    monkeypatch.setattr(tools, "file_texts", lambda paths: {
+        "clientes/renault.md": "Renault Jorlan DF: act_1", "concorrentes.md": "Honda e Jorlan"})
+    result = tools.search.invoke({"query": "Honda Jorlan DF conta", "needs_every_item": True})
+    assert "clientes/renault.md - it is not about Honda\n" in result
+    assert "concorrentes.md\n" in result
+
+
+def test_search_does_not_flag_synonyms_or_names_written_without_accent(monkeypatch):
     """Flagging every absent word made the model deny things that were in the excerpts."""
     chunks = [("## Exames", "vitamina D 34 (Goiania)", "corpo/saude.md", 0.03)]
-    assert tools.absent_names("níveis de vitamina D exames Goiânia Saúde", chunks) == ""
+    monkeypatch.setattr(tools, "find_chunks", lambda query: chunks)
+    result = tools.search.invoke({"query": "níveis de vitamina D exames Goiânia Saúde", "needs_every_item": False})
+    assert "NOT FOUND" not in result and "not about" not in result
 
 
 @pytest.mark.asyncio

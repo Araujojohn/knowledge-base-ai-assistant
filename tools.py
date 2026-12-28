@@ -95,7 +95,7 @@ def safe_path(path: str, allowed_folders: list[str]) -> str:
     return quote(path, safe="/")
 
 
-COUNT_MARK = "\n\n[counted by the tool, not part of the file - a full list has every name, in this order]"
+COUNT_MARK = "\n\n[counted by the tool, not part of the file - to list them all, answer with this numbered list, same order and numbers, no regrouping]"
 
 
 def count_items(text: str) -> str:
@@ -125,7 +125,8 @@ def count_items(text: str) -> str:
     result = ""
     for kind, names in groups.items():
         if len(names) > 5:
-            result += f"\n{len(names)} {kind}: {'; '.join(names)}"
+            numbered = "\n".join(f"{n}. {name}" for n, name in enumerate(names, 1))
+            result += f"\n{len(names)} {kind}:\n{numbered}\n"
     return COUNT_MARK + result if result else ""
 
 
@@ -358,26 +359,30 @@ def find_chunks(query: str) -> list[tuple]:
 
 
 @tool
-def search(query: str) -> str:
+def search(query: str, needs_every_item: bool) -> str:
     """
     Search the whole knowledge base by meaning and by keyword. The DEFAULT tool: use
     it first to find a fact, or to find which file holds the answer.
-    Returns the 5 best excerpts, each with the path of its file. Excerpts are not the
-    whole file: to list, count, add up or compare ALL of something (the most, the
-    least), `read` the file next.
     query: the subject in a few words, with synonyms, in the user's language. No answer
     in the excerpts? Search again with other words before saying it does not exist.
+    needs_every_item: true when a right answer depends on seeing ALL the items: a list
+    ("what are my...", "which ones..."), a count, a total, the most/least. You get the
+    files to `read` in full. false for a single fact, a reason or a how-to: you get the
+    5 best excerpts, which are only part of the files.
     """
-    excerpts = []
-    for header, content, path, _score in find_chunks(query):
-        excerpts.append(f"[{path}]\n{header}\n{content}")
+    chunks = find_chunks(query)
+    if needs_every_item:
+        # with excerpts in hand a small model answers "all" from them, so it gets none
+        paths = dict.fromkeys(path for _header, _content, path, _score in chunks)
+        return (
+            "Files that mention it, best first:\n" + "\n".join(paths) + "\n\n`read` the one that "
+            "holds the full list. None looks like it? `read` CLAUDE.md, the map of the repo, "
+            "which says the file of each subject."
+        )
 
-    warning = (
-        "These are only the 5 best excerpts, there may be more in the files. If the user "
-        "wants a list (all of them, or all from one client, month, type...), a count, a "
-        "total or the most/least, `read` the file before answering."
+    return "\n\n---\n\n".join(
+        f"[excerpt of {path}]\n{header}\n{content}" for header, content, path, _score in chunks
     )
-    return "\n\n---\n\n".join(excerpts + [warning])
 
 
 tools = [read, list_files, add_note, write, search]

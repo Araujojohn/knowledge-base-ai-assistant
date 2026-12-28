@@ -234,18 +234,31 @@ async def test_add_note_writes_only_where_write_can(path, github_file):
 # ---- search: the model took 5 excerpts for the whole file and answered "all" with 3 of 24 projects ----
 
 
-def test_search_names_the_file_of_each_excerpt_and_says_it_is_partial(monkeypatch):
-    chunks = [
-        ("## Alpha", "client: one", "projetos/indice.md", 0.03),
-        ("## Beta", "client: two", "infra/x.md", 0.02),
-    ]
-    monkeypatch.setattr(tools, "find_chunks", lambda query: chunks)
+CHUNKS = [
+    ("## Alpha", "client: one", "projetos/indice.md", 0.03),
+    ("## Beta", "client: two", "infra/x.md", 0.02),
+    ("## Gamma", "client: three", "projetos/indice.md", 0.01),
+]
 
-    result = tools.search.invoke({"query": "projects"})
 
-    assert "projetos/indice.md" in result and "infra/x.md" in result
+def test_search_for_a_fact_returns_excerpts_labelled_with_their_file(monkeypatch):
+    monkeypatch.setattr(tools, "find_chunks", lambda query: CHUNKS)
+
+    result = tools.search.invoke({"query": "alpha client", "needs_every_item": False})
+
+    assert "[excerpt of projetos/indice.md]" in result and "[excerpt of infra/x.md]" in result
     assert "## Alpha" in result and "client: two" in result
-    assert "excerpts" in result and "read" in result
+
+
+def test_search_for_every_item_returns_the_files_to_read_and_no_excerpt(monkeypatch):
+    """With excerpts in hand the model answered "all" from them, even when warned they were partial."""
+    monkeypatch.setattr(tools, "find_chunks", lambda query: CHUNKS)
+
+    result = tools.search.invoke({"query": "projects", "needs_every_item": True})
+
+    assert result.count("projetos/indice.md") == 1 and "infra/x.md" in result
+    assert "client:" not in result
+    assert "CLAUDE.md" in result
 
 
 # ---- read: the model read all 24 projects and still answered 23; counting is a job for code ----
@@ -258,8 +271,8 @@ def test_count_items_counts_sections_and_table_rows_by_name():
 
     result = tools.count_items(sections + table + code)
 
-    assert "7 sections" in result and "P1; P2; P3; P4; P5; P6; P7" in result
-    assert '8 rows in the table under "Active"' in result and "T1; T2" in result
+    assert "7 sections" in result and "1. P1\n" in result and "7. P7\n" in result
+    assert '8 rows in the table under "Active"' in result and "8. T8\n" in result
     assert "Name" not in result and "comment" not in result
 
 

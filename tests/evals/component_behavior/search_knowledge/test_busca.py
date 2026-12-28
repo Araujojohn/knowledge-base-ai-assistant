@@ -58,7 +58,7 @@ async def test_rag_pipeline_and_search_tool_chunk_retrieval(test_db, monkeypatch
     assert data != []
 
     search_tool_result = await search.ainvoke(
-        {"query": "Qual é a Palavra Chave Secreta do Arquivo de Teste?"}
+        {"query": "Qual é a Palavra Chave Secreta do Arquivo de Teste?", "needs_every_item": False}
     )
 
     # 3. the secret keyword came back, with the file it lives in

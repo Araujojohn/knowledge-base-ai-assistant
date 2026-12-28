@@ -129,6 +129,7 @@ async def realtime_query(request: Request, message: RealtimeQueryRequest):
     return StreamingResponse(
         stream_realtime_response(message.message, message.session_id),
         media_type="application/x-ndjson",
+        headers={"X-Accel-Buffering": "no"},  # nginx: pass each piece on right away
     )
 
 

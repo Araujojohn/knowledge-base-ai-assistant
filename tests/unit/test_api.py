@@ -88,6 +88,8 @@ def test_answer_streamed_in_pieces_reaches_the_widget_whole(secrets_set, monkeyp
     )
     assert response.status_code == 200
     assert [json.loads(line) for line in response.text.splitlines()] == pieces
+    # without it nginx holds every piece until the answer ends ("searching" shows up too late)
+    assert response.headers["X-Accel-Buffering"] == "no"
 
 
 @pytest.mark.parametrize(

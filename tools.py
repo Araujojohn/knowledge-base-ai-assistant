@@ -363,12 +363,12 @@ def search(query: str, needs_every_item: bool) -> str:
     """
     Search the whole knowledge base by meaning and by keyword. The DEFAULT tool: use
     it first to find a fact, or to find which file holds the answer.
-    query: the subject in a few words, with synonyms, in the user's language. No answer
-    in the excerpts? Search again with other words before saying it does not exist.
+    query: the subject in a few words, with synonyms, in the user's language. No answer?
+    Search one more time with other words; still nothing, say you do not have it.
     needs_every_item: true when a right answer depends on seeing ALL the items: a list
     ("what are my...", "which ones..."), a count, a total, the most/least. You get the
-    files to `read` in full. false for a single fact, a reason or a how-to: you get the
-    5 best excerpts, which are only part of the files.
+    files to `read` in full. false for one fact (an ID, a number, a name, a date), a
+    reason or a how-to: you get the 5 best excerpts, which are only part of the files.
     """
     chunks = find_chunks(query)
     if needs_every_item:

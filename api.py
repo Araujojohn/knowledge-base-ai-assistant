@@ -16,6 +16,7 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from pydantic import BaseModel
 import whatsapp
 import sentinel_erros
+import tracing
 import asyncio
 import os
 from dotenv import load_dotenv
@@ -23,6 +24,7 @@ from openai_realtime import create_openai_realtime_session
 from rag import rag_pipeline
 from graph import send_message_to_ai
 import json
+import uuid
 
 load_dotenv()
 sentinel_erros.install()
@@ -49,6 +51,16 @@ class ChatRequest(BaseModel):
 class RealtimeQueryRequest(BaseModel):
     message: str
     session_id: str
+    user_words: str = ""
+    turn_id: str = ""
+
+
+class RealtimeTurn(BaseModel):
+    session_id: str
+    turn_id: str
+    user: str = ""
+    assistant: str = ""
+    error: str = ""
 
 
 # -----Helpers-----
@@ -79,8 +91,33 @@ def verify_whatsapp_chat_token(x_chat_secret: str = Header()):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
 
-async def stream_realtime_response(message: str, session_id: str):
-    async for chunk in send_message_to_ai(message, session_id):
+def question_for_agent(request: str, user_words: str) -> str:
+    """
+    The voice model rewrites the question before asking the agent, and the rewrite drifts:
+    "which projects do I have today?" became "list tasks due today, with deadlines and
+    priorities". The user's own words go along, and they win.
+    """
+    if not user_words:
+        return request
+    return (
+        f"The user's exact words: {user_words}\n\n"
+        f"How the voice assistant passed it on: {request}\n\n"
+        "Answer the user's exact words. Use the assistant's version only for what they leave "
+        "implicit (who \"it\" is, a name the transcription got wrong)."
+    )
+
+
+async def stream_realtime_response(query: RealtimeQueryRequest):
+    asked = question_for_agent(query.message, query.user_words)
+    turn = {"id": query.turn_id or str(uuid.uuid4()), "name": "voice"}
+    if query.user_words:
+        turn["input"] = query.user_words
+    async for chunk in tracing.recorded(
+        send_message_to_ai(asked, query.session_id),
+        asked=asked,
+        session_id=query.session_id,
+        trace=turn,
+    ):
         yield json.dumps(chunk) + "\n"
 
 
@@ -95,7 +132,12 @@ async def health(request: Request):
 
 @app.post("/chat", dependencies=[Depends(verify_whatsapp_chat_token)])
 async def chat(request: Request, message: ChatRequest):
-    async for airesponse in send_message_to_ai(message.message, message.reply_to):
+    async for airesponse in tracing.recorded(
+        send_message_to_ai(message.message, message.reply_to),
+        asked=message.message,
+        session_id=message.reply_to,
+        trace={"id": str(uuid.uuid4()), "name": "whatsapp", "input": message.message},
+    ):
         if airesponse["type"] != "metadata":
             await whatsapp.send_to_whatsapp(
                 message=airesponse["content"], number=message.reply_to
@@ -127,10 +169,29 @@ async def ragsync(request: Request):
 @app.post("/realtime/query", dependencies=[Depends(verify_page_auth)])
 async def realtime_query(request: Request, message: RealtimeQueryRequest):
     return StreamingResponse(
-        stream_realtime_response(message.message, message.session_id),
+        stream_realtime_response(message),
         media_type="application/x-ndjson",
         headers={"X-Accel-Buffering": "no"},  # nginx: pass each piece on right away
     )
+
+
+@app.post("/realtime/turn", dependencies=[Depends(verify_page_auth)], status_code=204)
+async def realtime_turn(request: Request, turn: RealtimeTurn):
+    """
+    The spoken side of a turn only exists in the browser (it talks to OpenAI directly):
+    the widget reports here what the user said and what was answered out loud.
+    """
+    trace = {"id": turn.turn_id, "sessionId": turn.session_id, "name": "voice"}
+    if turn.user:
+        trace["input"] = turn.user
+    if turn.assistant or turn.error:
+        trace["output"] = turn.assistant or f"ERROR: {turn.error}"
+    events = [("trace-create", trace)]
+    if turn.error:
+        events.append(("event-create", {
+            "traceId": turn.turn_id, "name": "voice error", "level": "ERROR", "statusMessage": turn.error,
+        }))
+    tracing.record(*events)
 
 
 @app.post("/realtime/new_session", dependencies=[Depends(verify_page_auth)])
@@ -144,11 +205,16 @@ async def realtime_new_session(request: Request) -> str:
     return session
 
 
+# "no-cache" = keep it, but ask if it changed before using it. Without it the browser guesses how
+# long the file is good for: on 2026-12-28 a new page ran with the script of two months before.
+ALWAYS_CHECK = {"Cache-Control": "no-cache"}
+
+
 @app.get("/mnemosyne/app.js", dependencies=[Depends(verify_page_auth)])
 async def widget_js(request: Request):
-    return FileResponse("mnemosyne/app.js", media_type="application/javascript")
+    return FileResponse("mnemosyne/app.js", media_type="application/javascript", headers=ALWAYS_CHECK)
 
 
 @app.get("/mnemosyne", dependencies=[Depends(verify_page_auth)])
 async def widget_page(request: Request):
-    return FileResponse("mnemosyne/index.html")
+    return FileResponse("mnemosyne/index.html", headers=ALWAYS_CHECK)

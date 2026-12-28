@@ -14,6 +14,14 @@ client = httpx.AsyncClient()
 openai_api_key = os.getenv("OPENAI_API_TOKEN")
 
 
+LOOK_UP_FIRST = f"""
+LOOK UP FIRST
+Anything about the user — their day, tasks, projects, goals, plans, people, history, what they should do — is answered from their notes. Call `{openai_realtimeapi_tool_name}` before answering, even when you could give generic advice: advice that ignores their own data is a wrong answer. Pass the question on as they asked it, without adding deadlines, dates or priorities they didn't mention.
+A list they ask for is always looked up, even if it was just answered: the lookup is what puts it on their screen, formatted.
+Skip the lookup only for small talk and for questions that have nothing to do with them.
+"""
+
+
 async def create_openai_realtime_session() -> str:
     "Calls the OpenAI Realtime API to initialize a session"
 
@@ -37,7 +45,7 @@ async def create_openai_realtime_session() -> str:
                     },
                 },
             },
-            "instructions": openai_realtimeapi_prompt,
+            "instructions": openai_realtimeapi_prompt + LOOK_UP_FIRST,
             "tools": [
                 {
                     "type": "function",

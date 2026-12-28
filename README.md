@@ -304,6 +304,7 @@ Set these in a `.env` file:
 | `AVISA_API_TOKEN` | sending the reply back to WhatsApp |
 | `CHAT_API_SECRET` | the shared secret `/chat` requires in the `X-Chat-Secret` header |
 | `FRONTEND_PASSWORD` | the Basic Auth password guarding the voice widget |
+| `LANGFUSE_HOST`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | recording every conversation in Langfuse; leave unset locally to record nothing |
 | `TESTS_DB_NAME`, `TESTS_DB_USER`, `TESTS_DB_PASSWORD` | the throwaway database the integration test resets |
 
 Which model the agent runs is not an environment variable — it is a row in

@@ -184,7 +184,7 @@
     .aurora-layer, .light-beam,
     .neural-core, .neural-ring, .neural-ring-2, .neural-dot, .neural-wave,
     .pulse, .recall[data-state="running"]::before, .step.running .step-dot,
-    .empty-glyph .core { animation: none !important; }
+    .empty-glyph .core, #voice-btn.speaking .icon-on path { animation: none !important; }
     .empty-glyph .ring   { animation: none !important; opacity: .30; transform: scale(.60); }
     .empty-glyph .ring-2 { opacity: .16; transform: scale(.80); }
     .empty-glyph .ring-3 { opacity: .08; transform: scale(1); }
@@ -197,7 +197,6 @@
   body.bg-anim-paused .neural-dot,
   body.bg-anim-paused .neural-wave,
   body.bg-anim-paused .pulse,
-  body.bg-anim-paused #mic-btn.listening,
   body.bg-anim-paused .empty-glyph .ring,
   body.bg-anim-paused .empty-glyph .core { animation-play-state: paused !important; }
 
@@ -1022,11 +1021,19 @@
   .switch[aria-checked="true"] { border-color: var(--accent); color: var(--accent-hover); }
   .switch[aria-checked="true"] .icon-on { display: block; }
   .switch[aria-checked="true"] .icon-off { display: none; }
-  #mic-btn.listening { animation: micPulse 1.8s ease-in-out infinite; }
-  @keyframes micPulse {
-    0%, 100% { box-shadow: 0 0 0 0 rgba(79, 142, 247, 0.35); }
-    50%      { box-shadow: 0 0 0 6px rgba(79, 142, 247, 0); }
+  /* The mic grows with the user's real voice (--mic-level, app.js), the
+     speaker's waves move while she is talking. */
+  .switch svg { transition: transform 0.18s ease; }
+  .switch:active svg { transform: scale(0.8); }
+  #mic-btn.listening {
+    box-shadow:
+      0 0 0 calc(var(--mic-level, 0) * 9px) rgba(79, 142, 247, 0.28),
+      0 0 calc(6px + var(--mic-level, 0) * 26px) rgba(79, 142, 247, 0.55);
   }
+  #mic-btn.listening .icon-on { transform: scale(calc(1 + var(--mic-level, 0) * 0.35)); transition: none; }
+  #voice-btn.speaking .icon-on path { animation: voiceWave 0.9s ease-in-out infinite; }
+  #voice-btn.speaking .icon-on path:last-child { animation-delay: 0.18s; }
+  @keyframes voiceWave { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
 
   /* ── Presence orb (dock-mounted) ─────────────────────────────── */
   .orb-field {
@@ -1583,6 +1590,6 @@
       else rafHandle = requestAnimationFrame(draw);
     })();
   </script>
-  <script src="/mnemosyne/app.js"></script>
+  <script src="/mnemosyne/app.js?v=2"></script>
 </body>
 </html>

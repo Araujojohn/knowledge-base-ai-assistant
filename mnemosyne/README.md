@@ -26,12 +26,22 @@ An app shell, not a centred card: a 244px rail (wordmark, nav, session counters)
 
 The transcript carries two different kinds of thing, and it has to be obvious which is which at a glance:
 
-- **Blue — spoken.** Your turns and Mnemosyne's. Her bubbles are the words actually coming out of the speaker (`response.output_audio_transcript.delta`), or, with voice off, the formatted text she writes (`response.output_text.delta`).
-- **Purple — recalled.** A knowledge-base lookup, rendered as a `.recall` entry in its own lane: the request she made, a live list of the tools the LangGraph agent ran, and the formatted answer the agent handed back, labelled *"Full answer from your notes"*. Collapsed by default; it opens by itself when it is a list and she is speaking, because out loud she only sums it up.
+- **Blue — spoken.** Your turns and Mnemosyne's. After a lookup her bubble shows the agent's answer, formatted (headings, lists), while out loud she only sums it up: a transcript of speech is always one long paragraph. Without a lookup it shows the words coming out of the speaker (`response.output_audio_transcript.delta`), or, with voice off, the formatted text she writes (`response.output_text.delta`).
+- **Purple — recalled.** A knowledge-base lookup, rendered as a `.recall` entry in its own lane: the request she made, a live list of the tools the LangGraph agent ran, and the answer the agent handed back, labelled *"Full answer from your notes"*. Collapsed: her own bubble already shows it.
 
 The separate lane is the point. The agent's return used to be rendered as an assistant bubble, so every lookup read as Mnemosyne answering twice: once in raw agent prose, once in her own words. It is a tool result, and it is now presented as one. Purple also drives the orb's `thinking` state and the topbar pulse, so all three agree about what's happening.
 
 The **Recall log** view lists the same tool calls as timestamped rows — the transcript shows a lookup in context, the log is for picking a slow or wrong one apart afterwards.
+
+## What the buttons prove
+
+The mic button grows with the real level of the user's microphone (`--mic-level`), and six seconds of exactly zero sound turns the hint into "No sound from your microphone". The voice button's waves move only while she is speaking. A reply that fails at OpenAI (out of credits, for one) leaves a red line on screen instead of silence.
+
+## The user's exact words
+
+The voice model rewrites the question before calling the agent, and the rewrite drifts ("which projects do I have today?" became "list the tasks due today"). So `/realtime/query` also carries the user's own words (typed, or transcribed, waiting up to 1.5s for the transcript), and `question_for_agent()` in `api.py` makes them win.
+
+Every turn is recorded in Langfuse (`tracing.py`): the lookup from the backend, both spoken sides from the browser via `POST /realtime/turn`, joined by the same turn id.
 
 ## Visual identity
 

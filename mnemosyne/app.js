@@ -62,6 +62,7 @@ let micStream = null;
 let micSender = null; // the RTP sender the mic track plugs into, open even in a text-only session
 let micWanted = true; // the choice for the next Connect
 let micLive = false; // whether she can hear you right now
+let micSilent = false; // on, but not a single sound is coming in
 let voiceOn = localStorage.getItem("mnemosyne-voice") !== "off";
 let sessionId = null;
 let connected = false;
@@ -87,6 +88,44 @@ const pendingUserBubbles = [];
 // content (response.output_audio_transcript.delta, response.done) includes
 // response_id, so this one's safe to key by id rather than a queue.
 const responseBubbles = new Map();
+
+// A turn = what the user said and everything that came of it. It carries
+// the user's exact words to the agent and is recorded (see reportTurn).
+let currentTurn = null;
+
+function startTurn(said = "") {
+  const turn = { id: crypto.randomUUID(), said };
+  turn.heard = new Promise((resolve) => (turn.resolveHeard = resolve));
+  if (said) turn.resolveHeard();
+  currentTurn = turn;
+  return turn;
+}
+
+// Spoken words are transcribed by a separate, slower model: worth a short
+// wait, never worth holding the lookup for.
+const TRANSCRIPT_WAIT_MS = 1500;
+async function exactWords(turn) {
+  if (!turn) return "";
+  await Promise.race([turn.heard, new Promise((resolve) => setTimeout(resolve, TRANSCRIPT_WAIT_MS))]);
+  return turn.said;
+}
+
+// Only this browser hears both sides of the conversation, so it hands the
+// turn to the backend, which records it. Failing to record never shows.
+function reportTurn(turn, { assistant = "", error = "" } = {}) {
+  if (!turn || !sessionId) return;
+  fetch("/realtime/turn", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session_id: sessionId, turn_id: turn.id, user: turn.said, assistant, error }),
+    keepalive: true, // still goes out if the page is being closed
+  }).catch(() => {});
+}
+
+// Lookup results waiting for the reply that speaks them. Out loud she sums
+// up; her bubble shows the agent's formatted answer, not a transcript of
+// the speech, which is always one long paragraph.
+const answersToShow = [];
 
 // The Realtime API allows one active response per conversation — a
 // response.create sent while another is still generating is rejected
@@ -171,7 +210,7 @@ function silenceFiller() {
 // output, so she writes for the screen (markdown, whole lists) instead of
 // producing a transcript of speech, and no audio is generated.
 const OUTPUT_NOTE = {
-  on: "[VOICE ON] The user is listening to you. Speak naturally. The full, formatted result of every lookup is also on their screen: for a long list, say how many items there are and the main ones, and mention that the full list is on the screen.",
+  on: "[VOICE ON] The user is listening to you. Speak naturally. The full, formatted result of every lookup is on their screen as your message, so don't read it out: answer in one to three sentences. For a long list, say how many items there are and the main ones.",
   off: "[VOICE OFF] The user is reading, not listening. Write for the screen in markdown: short paragraphs, headings and bullet lists when there is more than one item. When a lookup returns a list, include EVERY item, grouped as it came, each as **name** — what it is in a few words; never shorten it to a few examples or to names only. Do not narrate progress.",
 };
 
@@ -209,7 +248,8 @@ function refreshSwitches() {
   micBtn.title = micOn ? "She can hear you — click to turn your microphone off" : "She can't hear you — click to turn your microphone on";
   voiceBtn.title = voiceOn ? "She answers out loud — click to get text only" : "She answers in text only — click to hear her";
   micBtn.classList.toggle("listening", connected && micLive);
-  if (connected) dockHint.textContent = micLive ? "Listening — just talk" : "Microphone off — type your message";
+  if (connected && micLive && micSilent) dockHint.textContent = "No sound from your microphone — check which one the computer is using";
+  else if (connected) dockHint.textContent = micLive ? "Listening — just talk" : "Microphone off — type your message";
   else dockHint.textContent = micWanted ? "Microphone access required · English or Portuguese" : "Text only · English or Portuguese";
 }
 
@@ -218,6 +258,51 @@ async function attachMic() {
   const [track] = micStream.getAudioTracks();
   await micSender.replaceTrack(track);
   metaMic.textContent = track.label || "Default input";
+  watchMicLevel(micStream);
+}
+
+// The mic button moves with the user's real voice, so it proves she is
+// getting sound instead of just looking switched on.
+const SILENT_MIC_MS = 6000;
+let micCtx = null;
+let micRaf = null;
+
+function watchMicLevel(stream) {
+  micCtx = new (window.AudioContext || window.webkitAudioContext)();
+  micCtx.resume();
+  const meter = micCtx.createAnalyser();
+  meter.fftSize = 512;
+  micCtx.createMediaStreamSource(stream).connect(meter);
+  const wave = new Uint8Array(meter.fftSize);
+  let level = 0;
+  let lastSound = performance.now();
+
+  const draw = (time) => {
+    micRaf = requestAnimationFrame(draw);
+    meter.getByteTimeDomainData(wave);
+    let peak = 0;
+    for (const v of wave) peak = Math.max(peak, Math.abs(v - 128) / 128);
+    level = micLive ? Math.max(Math.min(1, peak * 3), level * 0.88) : 0; // up at once, down slowly
+    micBtn.style.setProperty("--mic-level", level.toFixed(3));
+    // Even a quiet room moves a working microphone; exactly nothing is a
+    // muted or wrong input device.
+    if (!micLive || peak > 0) lastSound = time;
+    const silent = time - lastSound > SILENT_MIC_MS;
+    if (silent !== micSilent) {
+      micSilent = silent;
+      refreshSwitches();
+    }
+  };
+  micRaf = requestAnimationFrame(draw);
+}
+
+function stopMicLevel() {
+  if (micRaf) cancelAnimationFrame(micRaf);
+  if (micCtx) micCtx.close();
+  micRaf = null;
+  micCtx = null;
+  micSilent = false;
+  micBtn.style.removeProperty("--mic-level");
 }
 
 // ── Markdown ───────────────────────────────────────────────────────────
@@ -250,7 +335,10 @@ function renderMarkdown(source) {
     table = false;
   };
 
-  for (const line of source.split("\n")) {
+  // Models sometimes glue the first bullet to the end of the line above
+  // ("### Title*   **Item**"): give it its own line.
+  const lines = source.replace(/(\S)[ \t]*\*[ \t]{2,}(?=\*\*)/g, "$1\n*   ").split("\n");
+  for (const line of lines) {
     const item = line.match(/^(\s*)([-*•]|\d+[.)])\s+(.*)$/);
     const heading = line.match(/^#{1,6}\s+(.*)$/);
     const row = line.match(/^\s*\|(.+)\|\s*$/);
@@ -429,6 +517,7 @@ function updateSpeakingLevel() {
 
 function startSpeakingAnalysis() {
   setOrbState("speaking");
+  voiceBtn.classList.add("speaking");
   if (audioCtx?.state === "suspended") audioCtx.resume();
   if (analyser && !speakingRaf) speakingRaf = requestAnimationFrame(updateSpeakingLevel);
 }
@@ -437,6 +526,7 @@ function stopSpeakingAnalysis() {
   if (speakingRaf) cancelAnimationFrame(speakingRaf);
   speakingRaf = null;
   aiOrb.style.setProperty("--speak-level", "0");
+  voiceBtn.classList.remove("speaking");
   setOrbState(toolCallInFlight ? "thinking" : connected ? "active" : "");
 }
 
@@ -466,7 +556,9 @@ function addSystemLine(text, role = "system") {
   const p = document.createElement("p");
   p.className = `line-${role}`;
   p.textContent = text;
-  return appendToTranscript(p);
+  appendToTranscript(p);
+  if (role === "error") transcriptEl.scrollTop = transcriptEl.scrollHeight; // never off screen
+  return p;
 }
 
 function scheduleFade(el) {
@@ -503,7 +595,7 @@ function addAssistantMessage() {
 // Holds: the request Mnemosyne made, a live list of the tools the LangGraph
 // agent ran, and the full answer it returned, labelled as what it is —
 // showing it as an assistant bubble made it read as a second, clumsier
-// Mnemosyne. Collapsed, except for a list she only sums up out loud.
+// Mnemosyne. Collapsed: her own bubble already shows the answer.
 function addRecall(request) {
   const el = document.createElement("div");
   el.className = "recall";
@@ -569,12 +661,6 @@ function addRecall(request) {
         s.classList.add(ok ? "done" : "failed");
       });
       if (text !== undefined) el.querySelector(".recall-answer").innerHTML = renderMarkdown(text);
-      // Out loud she sums a list up, so the whole one opens on screen. With
-      // voice off her own reply already carries every item.
-      if (ok && voiceOn && el.querySelectorAll(".recall-answer li").length > 3) {
-        el.classList.add("open");
-        head.setAttribute("aria-expanded", "true");
-      }
       scrollTranscriptToBottom();
     },
   };
@@ -628,11 +714,16 @@ async function fetchEphemeralKey() {
 // are the answer handed back to Mnemosyne. "thinking"/"tool_use" chunks are
 // the agent's internal progress (covers every tool it calls along the way —
 // search, read, write, ...), forwarded live via onProgress.
-async function queryKnowledgeBase(request, onAnswer, onProgress) {
+async function queryKnowledgeBase(request, turn, onAnswer, onProgress) {
   const res = await fetch("/realtime/query", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message: request, session_id: sessionId }),
+    body: JSON.stringify({
+      message: request,
+      session_id: sessionId,
+      user_words: await exactWords(turn),
+      turn_id: turn?.id ?? "",
+    }),
   });
   if (!res.ok) {
     throw new Error(`query failed: ${res.status}`);
@@ -681,7 +772,7 @@ async function queryKnowledgeBase(request, onAnswer, onProgress) {
   return finalAnswer;
 }
 
-async function handleFunctionCall(name, callId, argsJson) {
+async function handleFunctionCall(name, callId, argsJson, turn) {
   if (name !== KNOWLEDGE_BASE_TOOL) {
     scheduleFade(addSystemLine(`Unknown tool requested: ${name}`, "error"));
     return;
@@ -744,7 +835,7 @@ async function handleFunctionCall(name, callId, argsJson) {
   let output;
   let ok = true;
   try {
-    output = await queryKnowledgeBase(request, (partial) => recall.setAnswer(partial), sendProgressNote);
+    output = await queryKnowledgeBase(request, turn, (partial) => recall.setAnswer(partial), sendProgressNote);
   } catch (err) {
     ok = false;
     output = `Lookup failed: ${err.message}`;
@@ -762,6 +853,7 @@ async function handleFunctionCall(name, callId, argsJson) {
   // response still emits response.done, which releases the queued
   // response.create below — so the answer starts right after the cut.
   silenceFiller();
+  if (ok && voiceOn) answersToShow.push(output);
 
   dc.send(
     JSON.stringify({
@@ -801,6 +893,13 @@ function typewriterAppend(bubble, text) {
     bubble._twQueue = bubble._twQueue.slice(chunkSize);
     scrollTranscriptToBottom();
   }, TYPEWRITER_TICK_MS);
+}
+
+function failureText(error) {
+  if (/insufficient_quota|credit/.test(`${error?.type} ${error?.code} ${error?.message}`)) {
+    return "She can't answer: the OpenAI account is out of credits. Add credits at platform.openai.com → Billing.";
+  }
+  return `She couldn't answer: ${error?.message ?? "unknown error at OpenAI"}`;
 }
 
 function handleServerEvent(raw) {
@@ -844,6 +943,7 @@ function handleServerEvent(raw) {
     // order; content backfills whenever the transcript actually arrives.
     case "input_audio_buffer.speech_started":
       pendingUserBubbles.push(addUserMessage("…"));
+      pendingUserBubbles.at(-1)._turn = startTurn();
       bumpTurns();
       break;
 
@@ -856,6 +956,11 @@ function handleServerEvent(raw) {
       const bubble = pendingUserBubbles.shift();
       if (bubble) bubble.textContent = event.transcript;
       else addUserMessage(event.transcript); // fallback: nothing pending
+      if (bubble?._turn) {
+        bubble._turn.said = event.transcript;
+        bubble._turn.resolveHeard();
+        reportTurn(bubble._turn); // often lands after her reply was reported
+      }
       scrollTranscriptToBottom();
       break;
     }
@@ -873,9 +978,12 @@ function handleServerEvent(raw) {
         break; // no bubble — she never says it
       }
       responseBubbles.set(event.response.id, addAssistantMessage());
+      responseBubbles.get(event.response.id)._turn = currentTurn;
       if (narrationRequested) {
         narrationRequested = false;
         fillerBubbles.set(event.response.id, responseBubbles.get(event.response.id));
+      } else {
+        responseBubbles.get(event.response.id)._answer = answersToShow.splice(0).join("\n\n");
       }
       break;
 
@@ -888,7 +996,9 @@ function handleServerEvent(raw) {
         bubble = addAssistantMessage(); // fallback: response.created never seen
         responseBubbles.set(event.response_id, bubble);
       }
-      typewriterAppend(bubble, event.delta);
+      bubble._spoken = (bubble._spoken ?? "") + event.delta;
+      if (!bubble._answer) typewriterAppend(bubble, event.delta);
+      else if (!bubble._source) appendWritten(bubble, bubble._answer);
       break;
     }
     // Same reply with voice off: written text instead of a transcript.
@@ -912,13 +1022,30 @@ function handleServerEvent(raw) {
       // sit there with the typing dots bouncing forever. Drop reservations
       // that never received a word.
       const reserved = responseBubbles.get(event.response?.id);
+      const output = event.response?.output ?? [];
+      const looksUpAgain = output.some((item) => item.type === "function_call");
+      const failure = event.response?.status === "failed" ? failureText(event.response.status_details?.error) : "";
       if (reserved) {
+        if (reserved._answer && looksUpAgain) {
+          // Not the reply yet, only words on the way to another lookup: the
+          // answer waits for the next one.
+          answersToShow.unshift(reserved._answer);
+          reserved._source = "";
+          reserved.classList.remove("md");
+          reserved.textContent = reserved._spoken ?? "";
+        } else if (reserved._answer && !reserved._source) {
+          appendWritten(reserved, reserved._answer); // she never got to speak it; it still shows
+        }
         if (!reserved.textContent && !reserved._twQueue) {
           if (reserved._twTimer) clearInterval(reserved._twTimer);
           reserved._wrap?.remove();
         }
         responseBubbles.delete(event.response.id);
+        const assistant = reserved._spoken || reserved._source || "";
+        if (failure || (assistant && !looksUpAgain)) reportTurn(reserved._turn, { assistant, error: failure });
       }
+      // Without this a failed reply is just silence. Stays on screen.
+      if (failure) addSystemLine(failure, "error");
 
       responseActive = false;
       activeResponseId = null;
@@ -927,13 +1054,12 @@ function handleServerEvent(raw) {
         requestResponse();
       }
 
-      const output = event.response?.output ?? [];
       for (const item of output) {
         if (item.type === "function_call") {
           // Whatever this response said aloud before calling the tool
           // ("let me check...") is filler too.
           if (reserved) fillerBubbles.set(event.response.id, reserved);
-          handleFunctionCall(item.name, item.call_id, item.arguments);
+          handleFunctionCall(item.name, item.call_id, item.arguments, reserved?._turn ?? currentTurn);
         }
       }
       break;
@@ -1018,7 +1144,8 @@ async function connect({ withMic = micWanted } = {}) {
       },
     });
     if (!sdpResponse.ok) {
-      throw new Error(`realtime SDP exchange failed: ${sdpResponse.status}`);
+      const { error } = await sdpResponse.json().catch(() => ({}));
+      throw new Error(failureText(error ?? { message: `connection refused (${sdpResponse.status})` }));
     }
 
     await pc.setRemoteDescription({
@@ -1026,8 +1153,8 @@ async function connect({ withMic = micWanted } = {}) {
       sdp: await sdpResponse.text(),
     });
   } catch (err) {
-    setStatus(`Error: ${err.message}`, "error");
-    scheduleFade(addSystemLine(err.message, "error"));
+    setStatus("Not connected", "error");
+    addSystemLine(err.message, "error");
     cleanup();
     connectBtn.disabled = false;
   }
@@ -1050,6 +1177,7 @@ function cleanup() {
   if (dc) dc.close();
   if (pc) pc.close();
   if (micStream) micStream.getTracks().forEach((t) => t.stop());
+  stopMicLevel();
   if (speakingRaf) cancelAnimationFrame(speakingRaf);
   if (audioCtx) audioCtx.close();
   if (uptimeTimer) clearInterval(uptimeTimer);
@@ -1066,6 +1194,8 @@ function cleanup() {
   connectedAt = 0;
   pendingUserBubbles.length = 0;
   responseBubbles.clear();
+  answersToShow.length = 0;
+  currentTurn = null;
   refreshUptime();
   metaMic.textContent = "—";
   micBtn.disabled = false;
@@ -1106,6 +1236,7 @@ function sendTypedMessage(text) {
     })
   );
   addUserMessage(text);
+  startTurn(text);
   bumpTurns();
   scrollTranscriptToBottom();
   requestResponse();

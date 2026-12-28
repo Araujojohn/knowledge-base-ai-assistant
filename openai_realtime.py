@@ -38,7 +38,7 @@ async def create_openai_realtime_session() -> str:
             "audio": {
                 "output": {"voice": "marin"},
                 "input": {
-                    "transcription": {"model": "whisper-1"},
+                    "transcription": {"model": "gpt-transcribe"},
                     "turn_detection": {
                         "type": "server_vad",
                         "silence_duration_ms": 900,

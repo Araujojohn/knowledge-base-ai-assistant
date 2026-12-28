@@ -8,7 +8,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
-from slowapi.middleware import SlowAPIASGIMiddleware
+from slowapi.middleware import SlowAPIMiddleware
 import secrets
 import hmac, hashlib
 import uvicorn
@@ -36,7 +36,8 @@ limiter = Limiter(key_func=get_remote_address, default_limits=["10/minute"])
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 # added before ProxyHeadersMiddleware so that one runs first and the limiter sees the real IP
-app.add_middleware(SlowAPIASGIMiddleware)
+# not SlowAPIASGIMiddleware: it repeats the headers on every piece and kills any streamed answer
+app.add_middleware(SlowAPIMiddleware)
 app.add_middleware(ProxyHeadersMiddleware, trusted_hosts="10.0.1.0/24")
 
 
